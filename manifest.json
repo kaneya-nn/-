@@ -1,0 +1,10 @@
+{
+  "name": "うちの管理栄養士",
+  "short_name": "管理栄養士",
+  "description": "一家族に一人、管理栄養士がいる。食事写真から栄養分析と相談ができるアプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#0d9488",
+  "orientation": "portrait"
+}
