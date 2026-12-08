@@ -20,6 +20,8 @@ import {
   Refrigerator,
   Droplets,
   ChefHat,
+  FileText,
+  AlertTriangle,
 } from "lucide-react";
 
 const STORAGE_KEY = "dietitian_family_app_v1";
@@ -265,10 +267,15 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
-// 入力された検査値・メモから、AIが優先的に見るべきポイントを整理するヘルパー
-function buildPriorityFocusList(detailText = "", notesText = "", category = "一般") {
+function buildPriorityFocusList(detailText = "", notesText = "", category = "一般", hasLabelImage = false) {
   const combined = `${detailText} ${notesText}`.trim();
   const points = [];
+
+  if (hasLabelImage) {
+    points.push(
+      "原材料・栄養成分ラベル写真あり：記載された栄養成分値（エネルギー・たんぱく質・食塩相当量など）を優先して反映し、原材料欄からリン酸塩（Na）・ポリリン酸Na・ピロリン酸Na・メタリン酸Na・pH調整剤・乳化剤・膨張剤・加工デンプンなどの添加物由来リン（無機リン）の有無を読み取って具体的に報告してください。"
+    );
+  }
 
   if (/貧血|hb|ヘモグロビン|鉄|フェリチン|esa/i.test(combined)) {
     points.push(
@@ -467,6 +474,11 @@ const buildGoogleCalendarUrl = (result, targetContext = null) => {
     });
   }
 
+  if (result.label_analysis?.summary) {
+    detailLines.push("");
+    detailLines.push(`【原材料・添加物チェック】\n${result.label_analysis.summary}`);
+  }
+
   if (targetContext) {
     detailLines.push("");
     detailLines.push("【体格・栄養指標目安】");
@@ -559,8 +571,13 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
 }
 
 export default function App() {
+  // 1枚目：料理写真用
   const cameraInputRef = useRef(null);
   const albumInputRef = useRef(null);
+  // 2枚目：原材料・栄養成分ラベル写真用
+  const labelCameraInputRef = useRef(null);
+  const labelAlbumInputRef = useRef(null);
+  // 冷蔵庫の食材写真用
   const fridgeCameraInputRef = useRef(null);
   const fridgeAlbumInputRef = useRef(null);
 
@@ -585,7 +602,9 @@ export default function App() {
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [notes, setNotes] = useState("");
 
+  // 1枚目（料理写真）＆ 2枚目（原材料・栄養成分ラベル写真）
   const [imageData, setImageData] = useState(null);
+  const [labelImageData, setLabelImageData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [result, setResult] = useState(null);
@@ -1154,8 +1173,8 @@ export default function App() {
   ]);
 
   const priorityFocusPoints = useMemo(
-    () => buildPriorityFocusList(detail, `${notes} ${fridgeNotes}`, category),
-    [detail, notes, fridgeNotes, category]
+    () => buildPriorityFocusList(detail, `${notes} ${fridgeNotes}`, category, Boolean(labelImageData)),
+    [detail, notes, fridgeNotes, category, labelImageData]
   );
 
   const targetContext = useMemo(
@@ -1340,23 +1359,48 @@ export default function App() {
     if (latestHistoryId === id) setLatestHistoryId(null);
   };
 
-  // ① 食事写真の解析（検査値・貧血・リン注意点などを強調してAIへ伝達）
-  const handleFileChange = async (e, overrideNotes = null) => {
+  // 1枚目（料理写真）の選択ハンドラ
+  const handleSelectDishPhoto = async (e) => {
     const file = e?.target?.files?.[0];
-    if (!file && !imageData) return;
+    if (!file) return;
+    setErrorMsg("");
+    try {
+      const compressed = await compressImageToBase64(file, 1024, 0.82);
+      setImageData(compressed);
+    } catch {
+      setErrorMsg("料理写真の読み込みに失敗しました");
+    }
+  };
+
+  // 2枚目（原材料・栄養成分ラベル写真）の選択ハンドラ（文字が潰れないよう高解像度1400px）
+  const handleSelectLabelPhoto = async (e) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    setErrorMsg("");
+    try {
+      const compressed = await compressImageToBase64(file, 1400, 0.88);
+      setLabelImageData(compressed);
+    } catch {
+      setErrorMsg("原材料ラベル写真の読み込みに失敗しました");
+    }
+  };
+
+  // ① 料理写真 ＋ 原材料ラベルの2枚同時（または1枚ずつ）解析実行
+  const handleAnalyzeMealAndLabel = async (overrideNotes = null) => {
+    if (!imageData && !labelImageData) {
+      setErrorMsg("料理写真または原材料ラベル写真のどちらかを撮影・選択してください。");
+      return;
+    }
 
     setErrorMsg("");
     setIsEditingDishes(false);
     try {
-      let currentImg = imageData;
-      if (file) {
-        currentImg = await compressImageToBase64(file);
-        setImageData(currentImg);
-      }
-
       setLoading(true);
+      const hasBoth = Boolean(imageData && labelImageData);
+      const hasLabelOnly = Boolean(!imageData && labelImageData);
       const combinedNotes = overrideNotes !== null ? `${notes} / 補足回答: ${overrideNotes}` : notes;
-      const focusPoints = buildPriorityFocusList(detail, combinedNotes, category);
+      const focusPoints = buildPriorityFocusList(detail, combinedNotes, category, Boolean(labelImageData));
+
       const stageDetail =
         category === "保存期CKD"
           ? `対象:${memberName || "未指定"} / CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
@@ -1364,25 +1408,39 @@ export default function App() {
             ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日水分目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500) / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
             : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`;
 
+      const imageInstruction = hasBoth
+        ? `【添付画像の構成（2枚同時解析）】\n・1枚目の画像：実際に食べる料理・弁当・食品の写真\n・2枚目の画像：パッケージ裏面の原材料表示・栄養成分表示ラベルの写真\n1枚目の料理の見た目・量と、2枚目のラベルに記載された栄養成分表示（kcal、たんぱく質、食塩相当量など）および原材料・添加物表示の両方を照合して解析してください。`
+        : hasLabelOnly
+          ? `【添付画像の構成（原材料・栄養成分ラベル解析）】\n・添付画像はパッケージ裏面の原材料表示・栄養成分表示ラベルです。記載された数値と添加物（特にリン酸塩などの無機リン）を詳しく読み取って解析してください。`
+          : `【添付画像の構成（料理写真解析）】\n・添付画像は食事の写真です。写っている料理と量を推定して解析してください。`;
+
       const promptOverride = [
-        `あなたは臨床経験豊富な日本の管理栄養士です。対象者（${memberName || "対象者"}・${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg）の食事写真を分析してください。`,
+        `あなたは臨床経験豊富な日本の管理栄養士です。対象者（${memberName || "対象者"}・${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg）の食事を分析してください。`,
+        imageInstruction,
         `1日の目安：${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}。`,
-        focusPoints.length > 0
-          ? `【特に重視して評価・助言するポイント】\n- ${focusPoints.join("\n- ")}`
-          : "",
-        `【リン・加工食品に関する注意】加工食品・練り製品・弁当・惣菜・飲料などに使われるリン酸塩（無機リン）は吸収率が高いため、加工度合いや原材料表示の確認にも配慮してください。`,
-        `必ず次のJSON形式のみで返答してください：{"status":"success","meta":{"disclaimer":"写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"},"total_nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0},"dishes":[{"name":"料理名","estimated_amount_g":100,"nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0}}],"evaluation":{"overall_summary":"","good_points":[{"title":"","detail":""}],"caution_points":[{"target_dish":"","detail":""}],"actionable_tips":[{"action":"","expected_effect":""}],"warm_closing_message":""}}`,
+        focusPoints.length > 0 ? `【特に重視して評価・助言するポイント】\n- ${focusPoints.join("\n- ")}` : "",
+        `【無機リン（添加物由来リン）の重要ルール】原材料欄に「リン酸塩（Na）」「ポリリン酸Na」「ピロリン酸Na」「メタリン酸Na」「pH調整剤」「乳化剤」「膨張剤」「加工デンプン」「調味料（アミノ酸等）」などがある場合、添加物由来のリン（無機リン）は吸収率が約90〜100％と非常に高いため、必ず detected_additives と inorganic_phosphorus_risk に明記し、リン管理の観点から具体的に注意喚起してください。栄養成分表示にリン量が未記載の場合も、食材＋添加物リスクから推定リン量を算出し、無機リン上乗せの注意を添えてください。`,
+        `必ず次のJSON形式のみで返答してください：{"status":"success","meta":{"disclaimer":"写真・表示からの推定目安です。主治医・担当管理栄養士の指示を優先してください。","analyzed_with_label":${Boolean(labelImageData)}},"label_analysis":{"has_label":${Boolean(labelImageData)},"inorganic_phosphorus_risk":"高 / 中 / 低 / ラベルなし","detected_additives":["リン酸塩(Na)","pH調整剤"],"nutrition_label_read":"ラベルから読み取った栄養成分表示の要約（未添付なら空文字）","summary":"原材料・添加物・無機リンに関する管理栄養士の判定コメント"},"total_nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0},"dishes":[{"name":"料理名","estimated_amount_g":100,"nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0}}],"evaluation":{"overall_summary":"","good_points":[{"title":"","detail":""}],"caution_points":[{"target_dish":"","detail":""}],"actionable_tips":[{"action":"","expected_effect":""}],"warm_closing_message":""}}`,
       ]
         .filter(Boolean)
         .join("\n");
+
+      const primaryImg = imageData || labelImageData;
+      const imagesPayload = [
+        ...(imageData ? [{ role: "meal_photo", base64: imageData.base64, mimeType: imageData.mimeType }] : []),
+        ...(labelImageData ? [{ role: "ingredient_label", base64: labelImageData.base64, mimeType: labelImageData.mimeType }] : []),
+      ];
 
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: "meal_analysis",
-          imageBase64: currentImg.base64,
-          mimeType: currentImg.mimeType,
+          mode: hasBoth ? "meal_and_label_analysis" : labelImageData ? "label_analysis" : "meal_analysis",
+          imageBase64: primaryImg.base64,
+          mimeType: primaryImg.mimeType,
+          labelImageBase64: labelImageData?.base64 || null,
+          labelMimeType: labelImageData?.mimeType || null,
+          images: imagesPayload,
           category,
           ckdStage: category === "保存期CKD" ? ckdStage : null,
           ageGroup: ageGroupLabel,
@@ -1415,6 +1473,10 @@ export default function App() {
         );
         const enrichedJson = {
           ...json,
+          meta: {
+            ...(json.meta || {}),
+            analyzed_with_label: Boolean(labelImageData),
+          },
           dishes: normalizedDishes,
           total_nutrition: normalizedTotal,
         };
@@ -1422,13 +1484,14 @@ export default function App() {
 
         const now = new Date();
         const todayKey = getTodayDateKey(now);
-        const mealTitle =
+        const mealTitleBase =
           normalizedDishes.length > 0
             ? normalizedDishes
                 .map((d) => d.name)
                 .filter(Boolean)
                 .join("・")
             : "食事記録";
+        const mealTitle = labelImageData ? `${mealTitleBase}（成分表示確認済）` : mealTitleBase;
 
         const entryId = `${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`;
         const newEntry = {
@@ -1438,7 +1501,7 @@ export default function App() {
           title: mealTitle,
           memberName: memberName || "",
           categoryBadge: `${memberName ? `${memberName}・` : ""}${nutritionGuideline.badge}`,
-          thumbnailUrl: currentImg?.thumbnailUrl || null,
+          thumbnailUrl: primaryImg?.thumbnailUrl || null,
           total_nutrition: normalizedTotal,
           dishes: normalizedDishes,
           overall_summary: enrichedJson.evaluation?.overall_summary || "",
@@ -1475,14 +1538,12 @@ export default function App() {
       }
 
       setFridgeLoading(true);
-      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category);
+      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category, false);
       const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg） / ${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`;
 
       const promptOverride = [
         `あなたは日本の臨床経験豊富な管理栄養士です。写真に写っている家にある食材を読み取り、対象者（${conditionSummary}）の体調管理・塩分・カリウム・リン・水分・エネルギー目標に配慮したおすすめ料理を3〜4品提案してください。`,
-        focusPoints.length > 0
-          ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}`
-          : "",
+        focusPoints.length > 0 ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}` : "",
         `【リン・加工食品に関する注意】リン酸塩などの無機リンは吸収率が高いため、加工食品を多用しない組み立てや原材料表示の確認にも配慮してください。`,
         `必ず次のJSON形式のみで返答してください：{"detected_ingredients":["食材1","食材2"],"suggestions":[{"title":"料理名","cook_time":"約15分","used_ingredients":["使う食材1","使う食材2"],"extra_seasonings":["醤油小さじ1","生姜"],"nutrition_point":"減塩・カリウム調整・栄養面のポイント","estimated_per_serving":{"energy_kcal":300,"protein_g":18.0,"salt_g":1.4,"potassium_mg":450,"phosphorus_mg":180,"water_ml":150}}]}`,
       ]
@@ -1551,14 +1612,12 @@ export default function App() {
 
     setRecipeDetailLoading(true);
     try {
-      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category);
+      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category, false);
       const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}） / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`;
 
       const promptOverride = [
         `あなたは日本の管理栄養士です。料理「${recipe.title}」（使用食材：${(recipe.used_ingredients || []).join("、")}）の1人分の作り方を、対象者（${conditionSummary}）向けにわかりやすく教えてください。`,
-        focusPoints.length > 0
-          ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}`
-          : "",
+        focusPoints.length > 0 ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}` : "",
         `透析・保存期CKDの場合は下ゆで・水さらし・減塩・水分控えめ・リン酸塩（無機リン）の注意点も入れてください。`,
         `必ず次のJSON形式のみで返答してください：{"title":"${recipe.title}","ingredients_list":["材料1（分量）","材料2（分量）"],"steps":["手順1","手順2","手順3"],"dietitian_tips":"下ごしらえ・減塩・カリウム/リン/水分/貧血配慮のコツ"}`,
       ]
@@ -1978,9 +2037,12 @@ export default function App() {
           </button>
         </div>
 
+        {/* ============================================================
+            ① 食べた食事を記録・栄養分析モード（料理＋原材料ラベル2枚対応）
+           ============================================================ */}
         {activeMode === "meal" && (
           <>
-            <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
+            <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3.5">
               <div>
                 <label className="block text-xs text-stone-500 mb-1">食事の補足（残した量・一緒に飲んだお茶の量・加工品など）</label>
                 <input
@@ -1992,60 +2054,150 @@ export default function App() {
                 />
               </div>
 
+              {/* Hidden file inputs */}
               <input
                 ref={cameraInputRef}
                 type="file"
                 accept="image/*"
                 capture="environment"
                 className="hidden"
-                onChange={(e) => handleFileChange(e)}
+                onChange={handleSelectDishPhoto}
               />
               <input
                 ref={albumInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) => handleFileChange(e)}
+                onChange={handleSelectDishPhoto}
+              />
+              <input
+                ref={labelCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={handleSelectLabelPhoto}
+              />
+              <input
+                ref={labelAlbumInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleSelectLabelPhoto}
               />
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => cameraInputRef.current?.click()}
-                  className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
-                >
-                  <Camera className="w-4 h-4" />
-                  食事をカメラで撮る
-                </button>
-                <button
-                  type="button"
-                  onClick={() => albumInputRef.current?.click()}
-                  className="flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold py-3 rounded-xl text-sm"
-                >
-                  <ImageIcon className="w-4 h-4" />
-                  アルバムから選ぶ
-                </button>
-              </div>
+              {/* 1枚目：料理写真枠 */}
+              <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-stone-800 flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-teal-600" />
+                    1枚目：料理・弁当の写真
+                  </span>
+                  {imageData && (
+                    <button
+                      type="button"
+                      onClick={() => setImageData(null)}
+                      className="text-[11px] text-stone-500 hover:text-rose-600 inline-flex items-center gap-0.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      写真を消す
+                    </button>
+                  )}
+                </div>
 
-              {imageData && (
-                <div className="space-y-2">
-                  <img
-                    src={imageData.previewUrl}
-                    alt="食事の写真"
-                    className="w-full max-h-64 object-cover rounded-xl border border-stone-200"
-                  />
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={loading}
-                    onClick={() => handleFileChange({ target: { files: [] } })}
-                    className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-sm"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    {loading
-                      ? "管理栄養士が分析中..."
-                      : `${memberName ? `${memberName}の` : ""}この写真で栄養相談する`}
+                    <Camera className="w-3.5 h-3.5" />
+                    料理をカメラで撮る
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => albumInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 font-bold py-2.5 rounded-xl text-xs"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    アルバムから選ぶ
                   </button>
                 </div>
+
+                {imageData && (
+                  <img
+                    src={imageData.previewUrl}
+                    alt="料理の写真"
+                    className="w-full max-h-52 object-cover rounded-xl border border-stone-200"
+                  />
+                )}
+              </div>
+
+              {/* 2枚目：原材料・栄養成分ラベル写真枠 */}
+              <div className="bg-amber-50/60 border border-amber-200/80 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-amber-600" />
+                    2枚目：原材料・成分表示ラベル（任意・無機リン対策）
+                  </span>
+                  {labelImageData && (
+                    <button
+                      type="button"
+                      onClick={() => setLabelImageData(null)}
+                      className="text-[11px] text-stone-500 hover:text-rose-600 inline-flex items-center gap-0.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      ラベルを消す
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-amber-900/85 leading-relaxed">
+                  コンビニ弁当や加工品の裏面の「原材料名・栄養成分表示」を一緒に撮ると、吸収率の高い<strong>リン酸塩などの添加物（無機リン）</strong>や塩分もあわせて判定します。
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => labelCameraInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    ラベルをカメラで撮る
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => labelAlbumInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-amber-50 text-amber-950 border border-amber-300 font-bold py-2.5 rounded-xl text-xs"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    アルバムから選ぶ
+                  </button>
+                </div>
+
+                {labelImageData && (
+                  <img
+                    src={labelImageData.previewUrl}
+                    alt="原材料・成分表示ラベルの写真"
+                    className="w-full max-h-48 object-cover rounded-xl border border-amber-300"
+                  />
+                )}
+              </div>
+
+              {/* 2枚同時または1枚での解析実行ボタン */}
+              {(imageData || labelImageData) && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleAnalyzeMealAndLabel()}
+                  className="w-full flex items-center justify-center gap-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {loading
+                    ? "管理栄養士が分析中..."
+                    : imageData && labelImageData
+                      ? `${memberName ? `${memberName}の` : ""}料理＋原材料ラベルを2枚同時解析する`
+                      : `${memberName ? `${memberName}の` : ""}この写真で栄養相談する`}
+                </button>
               )}
 
               {errorMsg && (
@@ -2055,6 +2207,7 @@ export default function App() {
               )}
             </section>
 
+            {/* 解析結果 */}
             {result && result.status === "needs_clarification" && (
               <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
                 <p className="text-sm font-bold text-amber-900">管理栄養士からの確認</p>
@@ -2068,7 +2221,7 @@ export default function App() {
                 />
                 <button
                   type="button"
-                  onClick={() => handleFileChange({ target: { files: [] } }, clarificationAnswer)}
+                  onClick={() => handleAnalyzeMealAndLabel(clarificationAnswer)}
                   className="bg-amber-600 text-white text-xs font-bold px-4 py-2 rounded-xl"
                 >
                   この内容で再解析する
@@ -2082,12 +2235,69 @@ export default function App() {
                   <p className="text-[11px] text-stone-500">
                     {result.meta?.disclaimer || "写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"}
                   </p>
-                  {result.meta?.is_corrected && (
-                    <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full shrink-0">
-                      食材訂正反映済
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {result.meta?.analyzed_with_label && (
+                      <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
+                        成分表示照合済
+                      </span>
+                    )}
+                    {result.meta?.is_corrected && (
+                      <span className="text-[10px] font-bold bg-stone-200 text-stone-800 px-2 py-0.5 rounded-full">
+                        食材訂正反映済
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {/* 原材料・添加物（無機リン）チェック結果表示 */}
+                {result.label_analysis && (result.label_analysis.has_label || result.label_analysis.summary) && (
+                  <div className="bg-amber-50 border border-amber-300/80 rounded-xl p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-950 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600" />
+                        原材料・添加物（無機リン）チェック
+                      </span>
+                      {result.label_analysis.inorganic_phosphorus_risk && (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            /高/.test(result.label_analysis.inorganic_phosphorus_risk)
+                              ? "bg-rose-600 text-white"
+                              : /中/.test(result.label_analysis.inorganic_phosphorus_risk)
+                                ? "bg-amber-500 text-white"
+                                : "bg-emerald-600 text-white"
+                          }`}
+                        >
+                          無機リンリスク：{result.label_analysis.inorganic_phosphorus_risk}
+                        </span>
+                      )}
+                    </div>
+
+                    {Array.isArray(result.label_analysis.detected_additives) &&
+                      result.label_analysis.detected_additives.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {result.label_analysis.detected_additives.map((add, idx) => (
+                            <span
+                              key={idx}
+                              className="text-[11px] font-semibold bg-white border border-amber-300 text-amber-950 px-2 py-0.5 rounded-full"
+                            >
+                              {add}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                    {result.label_analysis.nutrition_label_read && (
+                      <p className="text-[11px] text-stone-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200/70">
+                        <span className="font-bold">成分表示の読み取り：</span>
+                        {result.label_analysis.nutrition_label_read}
+                      </p>
+                    )}
+
+                    {result.label_analysis.summary && (
+                      <p className="text-amber-950 leading-relaxed">{result.label_analysis.summary}</p>
+                    )}
+                  </div>
+                )}
 
                 <div className="bg-teal-50/70 rounded-xl p-3 space-y-2">
                   <h2 className="text-sm font-bold text-teal-900">
