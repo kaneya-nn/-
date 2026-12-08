@@ -25,13 +25,18 @@ export default async function handler(req, res) {
       month,
       notes,
       targetPerMeal,
+      promptOverride,
+      mode,
     } = req.body || {};
 
     if (!imageBase64) {
       return res.status(400).json({ error: "Image is required" });
     }
 
-    const promptText = `
+    // 献立提案（fridge_suggest）・作り方表示（recipe_detail）では、アプリ側が用意したプロンプトを使う
+    const promptText =
+      promptOverride ||
+      `
 あなたは管理栄養士です。コンセプトは「一家族に一人、管理栄養士がいる」。
 家族の食卓を見守る身近な専門家として、温かく、かつ科学的根拠に基づいた栄養相談を行ってください。
 
