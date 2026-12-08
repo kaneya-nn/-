@@ -1,7 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Image as ImageIcon, Sparkles, Calendar, Activity, HeartHandshake } from "lucide-react";
+import {
+  Camera,
+  Image as ImageIcon,
+  Sparkles,
+  Calendar,
+  Activity,
+  HeartHandshake,
+  History,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 
 const STORAGE_KEY = "dietitian_family_app_v1";
+const HISTORY_STORAGE_KEY = "dietitian_meal_history_v1";
+const MAX_HISTORY_ITEMS = 60;
 
 const SEASONAL_FOODS = {
   1: ["ほうれん草", "大根", "かぶ", "ぶり", "みかん"],
@@ -55,6 +68,26 @@ const EER_TABLE = {
   },
 };
 
+function getTodayDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDisplayDateTime(isoString) {
+  try {
+    const d = new Date(isoString);
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${m}/${day} ${hh}:${mm}`;
+  } catch {
+    return "";
+  }
+}
+
 function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -68,8 +101,19 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL("image/jpeg", quality);
+
+        // 履歴保存用の軽量サムネイル（幅160px）も作成
+        const thumbScale = Math.min(1, 160 / img.width);
+        const thumbCanvas = document.createElement("canvas");
+        thumbCanvas.width = Math.round(img.width * thumbScale);
+        thumbCanvas.height = Math.round(img.height * thumbScale);
+        const thumbCtx = thumbCanvas.getContext("2d");
+        thumbCtx.drawImage(img, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        const thumbnailUrl = thumbCanvas.toDataURL("image/jpeg", 0.55);
+
         resolve({
           previewUrl: dataUrl,
+          thumbnailUrl,
           base64: dataUrl.split(",")[1],
           mimeType: "image/jpeg",
         });
@@ -180,7 +224,7 @@ const handleSaveToCalendar = (result, targetContext = null) => {
   window.open(url, "_blank", "noopener,noreferrer");
 };
 
-// 1食目安に対する達成率ゲージ・色分けを算出するヘルパー
+// 目標目安に対する達成率ゲージ・色分けを算出するヘルパー
 function evaluateNutrientRatio(value, target, mode = "limit") {
   const numVal = Number(value);
   const numTarget = Number(target);
@@ -198,7 +242,6 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
   const barWidth = Math.min(100, Math.max(4, percent));
 
   if (mode === "target") {
-    // エネルギー・鉄・亜鉛：70〜115%が適正圏
     if (percent < 70) {
       return {
         percent,
@@ -227,7 +270,6 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
   }
 
   if (mode === "protein") {
-    // たんぱく質：上限目安に対して 65〜105% を目安圏
     if (percent < 65) {
       return {
         percent,
@@ -255,7 +297,6 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
     };
   }
 
-  // 食塩・カリウム・リン：上限目安に対して 85%以下良好、85〜105%注意、105%超超過
   if (percent <= 85) {
     return {
       percent,
@@ -304,6 +345,11 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [clarificationAnswer, setClarificationAnswer] = useState("");
 
+  // 食事履歴（localStorage）
+  const [mealHistory, setMealHistory] = useState([]);
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState(() => getTodayDateKey());
+  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
+
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
@@ -319,6 +365,15 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+
+    try {
+      const savedHistory = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]");
+      if (Array.isArray(savedHistory)) {
+        setMealHistory(savedHistory);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   useEffect(() => {
@@ -331,6 +386,21 @@ export default function App() {
       // ignore storage errors
     }
   }, [category, ckdStage, ageGroup, gender, activity, detail, heightCm, weightKg, month]);
+
+  const persistMealHistory = (nextList) => {
+    setMealHistory(nextList);
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // 容量上限時はサムネイルを外して再保存
+      try {
+        const stripped = nextList.map((item) => ({ ...item, thumbnailUrl: null }));
+        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(stripped));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
 
   const genderLabel = useMemo(() => {
     if (gender === "male") return "男性";
@@ -457,6 +527,30 @@ export default function App() {
       phosphorus_mg,
       iron_mg,
       zinc_mg,
+    };
+  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly]);
+
+  // 1日あたりの数値目安（履歴の1日合算比較用）
+  const dailyTargets = useMemo(() => {
+    const w = bodyMetrics.activeWeight;
+    let proteinPerKgMax = 1.0;
+    if (category === "透析患者") {
+      proteinPerKgMax = 1.2;
+    } else if (category === "保存期CKD") {
+      if (ckdStage === "G1-G2" || ckdStage === "G3a") proteinPerKgMax = 1.0;
+      else proteinPerKgMax = isLateElderly ? 0.9 : isElderly ? 0.85 : 0.8;
+    } else {
+      proteinPerKgMax = isElderly ? 1.2 : 1.1;
+    }
+
+    return {
+      energy_kcal: bodyMetrics.dailyTargetKcal,
+      protein_g: Number((w * proteinPerKgMax).toFixed(1)),
+      salt_g: category === "一般" ? (gender === "female" ? 6.5 : 7.5) : 6.0,
+      potassium_mg: 2000,
+      phosphorus_mg: category === "透析患者" ? Math.round(w * proteinPerKgMax * 15) : 800,
+      iron_mg: gender === "female" ? 8.5 : 7.3,
+      zinc_mg: gender === "female" ? 7.5 : 9.3,
     };
   }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly]);
 
@@ -614,7 +708,6 @@ export default function App() {
     return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${Math.abs(diff)}kcal控えめです。エネルギー不足による低栄養・体力低下にならないよう必要量を意識しましょう。`;
   }, [result, bodyMetrics, category, ckdStage, ageGroupLabel, genderLabel, activityLabel, nutritionGuideline]);
 
-  // 7項目のゲージ配列
   const nutrientGaugeItems = useMemo(() => {
     const t = result?.total_nutrition || {};
     return [
@@ -680,6 +773,122 @@ export default function App() {
     }));
   }, [result, perMealTargets]);
 
+  // 選択された日付の履歴と1日合算集計
+  const availableHistoryDates = useMemo(() => {
+    const set = new Set([getTodayDateKey()]);
+    mealHistory.forEach((item) => {
+      if (item.dateKey) set.add(item.dateKey);
+    });
+    return Array.from(set).sort((a, b) => (a < b ? 1 : -1));
+  }, [mealHistory]);
+
+  const filteredDayHistory = useMemo(() => {
+    return mealHistory.filter((item) => item.dateKey === selectedHistoryDate);
+  }, [mealHistory, selectedHistoryDate]);
+
+  const dailyHistoryTotals = useMemo(() => {
+    const sums = {
+      energy_kcal: 0,
+      protein_g: 0,
+      salt_g: 0,
+      potassium_mg: 0,
+      phosphorus_mg: 0,
+      iron_mg: 0,
+      zinc_mg: 0,
+    };
+
+    filteredDayHistory.forEach((entry) => {
+      const n = entry.total_nutrition || {};
+      sums.energy_kcal += Number(n.energy_kcal) || 0;
+      sums.protein_g += Number(n.protein_g) || 0;
+      sums.salt_g += Number(n.salt_g) || 0;
+      sums.potassium_mg += Number(n.potassium_mg) || 0;
+      sums.phosphorus_mg += Number(n.phosphorus_mg) || 0;
+      sums.iron_mg += Number(n.iron_mg) || 0;
+      sums.zinc_mg += Number(n.zinc_mg) || 0;
+    });
+
+    return {
+      energy_kcal: Math.round(sums.energy_kcal),
+      protein_g: Number(sums.protein_g.toFixed(1)),
+      salt_g: Number(sums.salt_g.toFixed(1)),
+      potassium_mg: Math.round(sums.potassium_mg),
+      phosphorus_mg: Math.round(sums.phosphorus_mg),
+      iron_mg: Number(sums.iron_mg.toFixed(1)),
+      zinc_mg: Number(sums.zinc_mg.toFixed(1)),
+    };
+  }, [filteredDayHistory]);
+
+  const dailyGaugeItems = useMemo(() => {
+    return [
+      {
+        key: "energy",
+        label: "エネルギー",
+        value: dailyHistoryTotals.energy_kcal,
+        unit: "kcal",
+        target: dailyTargets.energy_kcal,
+        mode: "target",
+      },
+      {
+        key: "protein",
+        label: "たんぱく質",
+        value: dailyHistoryTotals.protein_g,
+        unit: "g",
+        target: dailyTargets.protein_g,
+        mode: "protein",
+      },
+      {
+        key: "salt",
+        label: "食塩",
+        value: dailyHistoryTotals.salt_g,
+        unit: "g",
+        target: dailyTargets.salt_g,
+        mode: "limit",
+      },
+      {
+        key: "potassium",
+        label: "カリウム",
+        value: dailyHistoryTotals.potassium_mg,
+        unit: "mg",
+        target: dailyTargets.potassium_mg,
+        mode: "limit",
+      },
+      {
+        key: "phosphorus",
+        label: "リン",
+        value: dailyHistoryTotals.phosphorus_mg,
+        unit: "mg",
+        target: dailyTargets.phosphorus_mg,
+        mode: "limit",
+      },
+      {
+        key: "iron",
+        label: "鉄",
+        value: dailyHistoryTotals.iron_mg,
+        unit: "mg",
+        target: dailyTargets.iron_mg,
+        mode: "target",
+      },
+      {
+        key: "zinc",
+        label: "亜鉛",
+        value: dailyHistoryTotals.zinc_mg,
+        unit: "mg",
+        target: dailyTargets.zinc_mg,
+        mode: "target",
+      },
+    ].map((item) => ({
+      ...item,
+      evalInfo: evaluateNutrientRatio(item.value, item.target, item.mode),
+    }));
+  }, [dailyHistoryTotals, dailyTargets]);
+
+  const handleDeleteHistoryItem = (id) => {
+    const next = mealHistory.filter((item) => item.id !== id);
+    persistMealHistory(next);
+    if (expandedHistoryId === id) setExpandedHistoryId(null);
+  };
+
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
     if (!file && !imageData) return;
@@ -727,6 +936,37 @@ export default function App() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "解析に失敗しました");
       setResult(json);
+
+      // 解析成功時はスマホ内（localStorage）の食事履歴へ自動追加
+      if (json.status === "success") {
+        const now = new Date();
+        const todayKey = getTodayDateKey(now);
+        const dishes = Array.isArray(json.dishes) ? json.dishes : [];
+        const mealTitle =
+          dishes.length > 0
+            ? dishes
+                .map((d) => d.name)
+                .filter(Boolean)
+                .join("・")
+            : "食事記録";
+
+        const newEntry = {
+          id: `${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`,
+          createdAt: now.toISOString(),
+          dateKey: todayKey,
+          title: mealTitle,
+          categoryBadge: nutritionGuideline.badge,
+          thumbnailUrl: currentImg?.thumbnailUrl || null,
+          total_nutrition: json.total_nutrition || {},
+          dishes,
+          overall_summary: json.evaluation?.overall_summary || "",
+          rawResult: json,
+        };
+
+        const updatedHistory = [newEntry, ...mealHistory].slice(0, MAX_HISTORY_ITEMS);
+        persistMealHistory(updatedHistory);
+        setSelectedHistoryDate(todayKey);
+      }
     } catch (err) {
       setErrorMsg(err.message || "通信エラーが発生しました");
     } finally {
@@ -1028,7 +1268,6 @@ export default function App() {
               )}
             </div>
 
-            {/* 7項目の数値＆1食目安に対する達成率ゲージ */}
             {result.total_nutrition && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -1142,6 +1381,167 @@ export default function App() {
             </button>
           </section>
         )}
+
+        {/* スマホ内の食事履歴一覧＆1日合算表示 */}
+        <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5">
+              <History className="w-4 h-4 text-teal-600" />
+              食事履歴と1日の合算
+            </h2>
+            <select
+              value={selectedHistoryDate}
+              onChange={(e) => setSelectedHistoryDate(e.target.value)}
+              className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700"
+            >
+              {availableHistoryDates.map((dateStr) => (
+                <option key={dateStr} value={dateStr}>
+                  {dateStr === getTodayDateKey() ? `${dateStr}（今日）` : dateStr}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {filteredDayHistory.length === 0 ? (
+            <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-3 text-center">
+              この日の食事記録はまだありません。写真を解析すると自動でここに記録されます。
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {/* 1日の合計サマリー＆1日目標比較ゲージ */}
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-950">
+                    {selectedHistoryDate === getTodayDateKey() ? "今日" : selectedHistoryDate}の合計（{filteredDayHistory.length}食分）
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-800">
+                    {dailyHistoryTotals.energy_kcal} / {dailyTargets.energy_kcal} kcal
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {dailyGaugeItems.map((item) => (
+                    <div key={item.key} className="bg-white/90 rounded-lg px-2.5 py-1.5 border border-emerald-100 space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-stone-700">{item.label}</span>
+                        <span className="text-stone-600">
+                          <strong className="text-stone-900">{item.value}</strong> / {item.target} {item.unit}
+                          {item.evalInfo.percent !== null ? ` (${item.evalInfo.percent}%)` : ""}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${item.evalInfo.barClass}`}
+                          style={{ width: `${item.evalInfo.barWidth}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 各食事の履歴リスト */}
+              <div className="space-y-2">
+                {filteredDayHistory.map((entry) => {
+                  const isExpanded = expandedHistoryId === entry.id;
+                  const n = entry.total_nutrition || {};
+                  return (
+                    <div
+                      key={entry.id}
+                      className="border border-stone-200/80 rounded-xl p-2.5 bg-stone-50/70 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedHistoryId(isExpanded ? null : entry.id)}
+                          className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                        >
+                          {entry.thumbnailUrl ? (
+                            <img
+                              src={entry.thumbnailUrl}
+                              alt={entry.title}
+                              className="w-11 h-11 rounded-lg object-cover border border-stone-200 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg bg-teal-100 text-teal-800 flex items-center justify-center text-xs font-bold shrink-0">
+                              食事
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
+                              <span>{formatDisplayDateTime(entry.createdAt)}</span>
+                              {entry.categoryBadge && (
+                                <span className="bg-white border border-stone-200 px-1.5 py-0.2 rounded">
+                                  {entry.categoryBadge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-bold text-stone-800 truncate">{entry.title}</p>
+                            <p className="text-[11px] text-stone-600">
+                              {n.energy_kcal ?? "—"}kcal / たんぱく質{n.protein_g ?? "—"}g / 塩分{n.salt_g ?? "—"}g
+                            </p>
+                          </div>
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHistoryItem(entry.id)}
+                          title="この記録を削除"
+                          className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="pt-2 border-t border-stone-200/80 space-y-2 text-xs">
+                          <div className="grid grid-cols-4 gap-1 text-center text-[10px] bg-white rounded-lg p-2 border border-stone-100">
+                            <div>
+                              <span className="text-stone-400 block">カリウム</span>
+                              <span className="font-bold">{n.potassium_mg ?? "—"}mg</span>
+                            </div>
+                            <div>
+                              <span className="text-stone-400 block">リン</span>
+                              <span className="font-bold">{n.phosphorus_mg ?? "—"}mg</span>
+                            </div>
+                            <div>
+                              <span className="text-stone-400 block">鉄</span>
+                              <span className="font-bold">{n.iron_mg ?? "—"}mg</span>
+                            </div>
+                            <div>
+                              <span className="text-stone-400 block">亜鉛</span>
+                              <span className="font-bold">{n.zinc_mg ?? "—"}mg</span>
+                            </div>
+                          </div>
+                          {entry.overall_summary && (
+                            <p className="text-[11px] text-stone-700 leading-relaxed bg-white rounded-lg p-2">
+                              {entry.overall_summary}
+                            </p>
+                          )}
+                          {entry.rawResult && (
+                            <button
+                              type="button"
+                              onClick={() => handleSaveToCalendar(entry.rawResult, targetContext)}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
+                            >
+                              <Calendar className="w-3.5 h-3.5" />
+                              この記録をGoogleカレンダーに保存
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* 旬のおすすめ食材＆ゆっくり運動 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
