@@ -52,6 +52,62 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
+
+// Googleカレンダーの予定作成URLを作る（分析結果を食事記録として保存）
+const buildGoogleCalendarUrl = (result) => {
+  const formatCalendarDate = (date) => {
+    return date.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+  };
+
+  const now = new Date();
+  const end = new Date(now.getTime() + 30 * 60 * 1000);
+
+  const dishes = Array.isArray(result.dishes) ? result.dishes : [];
+  const dishNames = dishes.map((d) => d.name).filter(Boolean);
+  const mealTitle =
+    dishNames.length > 0
+      ? `食事：${dishNames.join("、").slice(0, 40)}`
+      : "食事記録";
+
+  const detailLines = [];
+  detailLines.push("【食事内容・栄養成分（合計）】");
+  const t = result.total_nutrition || {};
+  if (t.energy_kcal !== undefined) detailLines.push(`・エネルギー：${t.energy_kcal} kcal`);
+  if (t.protein_g !== undefined) detailLines.push(`・たんぱく質：${t.protein_g} g`);
+  if (t.salt_g !== undefined) detailLines.push(`・食塩相当量：${t.salt_g} g`);
+  if (t.potassium_mg !== undefined) detailLines.push(`・カリウム：${t.potassium_mg} mg`);
+  if (t.phosphorus_mg !== undefined) detailLines.push(`・リン：${t.phosphorus_mg} mg`);
+
+  if (dishes.length > 0) {
+    detailLines.push("");
+    detailLines.push("【料理ごと】");
+    dishes.forEach((d) => {
+      detailLines.push(
+        `・${d.name}（${d.estimated_amount_g}g）：${d.nutrition?.energy_kcal}kcal / 塩分${d.nutrition?.salt_g}g`
+      );
+    });
+  }
+
+  if (result.evaluation?.overall_summary) {
+    detailLines.push("");
+    detailLines.push(`【総合評価】\n${result.evaluation.overall_summary}`);
+  }
+
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: mealTitle,
+    details: detailLines.join("\n"),
+    dates: `${formatCalendarDate(now)}/${formatCalendarDate(end)}`,
+  });
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+};
+
+const handleSaveToCalendar = (result) => {
+  const url = buildGoogleCalendarUrl(result);
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+
 export default function App() {
   const cameraInputRef = useRef(null);
   const albumInputRef = useRef(null);
@@ -454,6 +510,15 @@ export default function App() {
                 {result.evaluation.warm_closing_message}
               </p>
             )}
+
+            <button
+              type="button"
+              onClick={() => handleSaveToCalendar(result)}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
+            >
+              <Calendar size={16} />
+              <span>食事記録カレンダーに保存</span>
+            </button>
           </section>
         )}
 
