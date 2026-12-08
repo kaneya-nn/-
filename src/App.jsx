@@ -180,6 +180,109 @@ const handleSaveToCalendar = (result, targetContext = null) => {
   window.open(url, "_blank", "noopener,noreferrer");
 };
 
+// 1食目安に対する達成率ゲージ・色分けを算出するヘルパー
+function evaluateNutrientRatio(value, target, mode = "limit") {
+  const numVal = Number(value);
+  const numTarget = Number(target);
+  if (Number.isNaN(numVal) || !numTarget || numTarget <= 0) {
+    return {
+      percent: null,
+      barWidth: 0,
+      statusLabel: "目安なし",
+      barClass: "bg-stone-300",
+      badgeClass: "bg-stone-100 text-stone-600",
+    };
+  }
+
+  const percent = Math.round((numVal / numTarget) * 100);
+  const barWidth = Math.min(100, Math.max(4, percent));
+
+  if (mode === "target") {
+    // エネルギー・鉄・亜鉛：70〜115%が適正圏
+    if (percent < 70) {
+      return {
+        percent,
+        barWidth,
+        statusLabel: "控えめ",
+        barClass: "bg-amber-400",
+        badgeClass: "bg-amber-100 text-amber-900",
+      };
+    }
+    if (percent <= 115) {
+      return {
+        percent,
+        barWidth,
+        statusLabel: "適正",
+        barClass: "bg-emerald-500",
+        badgeClass: "bg-emerald-100 text-emerald-900",
+      };
+    }
+    return {
+      percent,
+      barWidth,
+      statusLabel: "やや多め",
+      barClass: "bg-rose-500",
+      badgeClass: "bg-rose-100 text-rose-900",
+    };
+  }
+
+  if (mode === "protein") {
+    // たんぱく質：上限目安に対して 65〜105% を目安圏
+    if (percent < 65) {
+      return {
+        percent,
+        barWidth,
+        statusLabel: "少なめ",
+        barClass: "bg-amber-400",
+        badgeClass: "bg-amber-100 text-amber-900",
+      };
+    }
+    if (percent <= 105) {
+      return {
+        percent,
+        barWidth,
+        statusLabel: "目安内",
+        barClass: "bg-teal-500",
+        badgeClass: "bg-teal-100 text-teal-900",
+      };
+    }
+    return {
+      percent,
+      barWidth,
+      statusLabel: "超過注意",
+      barClass: "bg-rose-500",
+      badgeClass: "bg-rose-100 text-rose-900",
+    };
+  }
+
+  // 食塩・カリウム・リン：上限目安に対して 85%以下良好、85〜105%注意、105%超超過
+  if (percent <= 85) {
+    return {
+      percent,
+      barWidth,
+      statusLabel: "良好",
+      barClass: "bg-emerald-500",
+      badgeClass: "bg-emerald-100 text-emerald-900",
+    };
+  }
+  if (percent <= 105) {
+    return {
+      percent,
+      barWidth,
+      statusLabel: "目安付近",
+      barClass: "bg-amber-400",
+      badgeClass: "bg-amber-100 text-amber-900",
+    };
+  }
+  return {
+    percent,
+    barWidth,
+    statusLabel: "超過注意",
+    barClass: "bg-rose-500",
+    badgeClass: "bg-rose-100 text-rose-900",
+  };
+}
+
 export default function App() {
   const cameraInputRef = useRef(null);
   const albumInputRef = useRef(null);
@@ -307,12 +410,61 @@ export default function App() {
     };
   }, [heightCm, weightKg, category, gender, ageGroup, activity, isElderly, isLateElderly]);
 
-  // 全パターン共通の鉄・亜鉛目安（日本人の食事摂取基準2025年版などを踏まえた目安）
+  // 1食あたりの数値目安（割合ゲージ計算用）
+  const perMealTargets = useMemo(() => {
+    const w = bodyMetrics.activeWeight;
+    const energy_kcal = bodyMetrics.mealTargetKcal;
+
+    let proteinPerKgMax = 1.0;
+    if (category === "透析患者") {
+      proteinPerKgMax = 1.2;
+    } else if (category === "保存期CKD") {
+      if (ckdStage === "G1-G2") proteinPerKgMax = 1.0;
+      else if (ckdStage === "G3a") proteinPerKgMax = 1.0;
+      else proteinPerKgMax = isLateElderly ? 0.9 : isElderly ? 0.85 : 0.8;
+    } else {
+      proteinPerKgMax = isElderly ? 1.2 : 1.1;
+    }
+    const protein_g = Number(((w * proteinPerKgMax) / 3).toFixed(1));
+
+    let salt_g = 2.0;
+    if (category === "一般") {
+      salt_g = gender === "female" ? 2.2 : 2.5;
+    } else {
+      salt_g = 2.0;
+    }
+
+    const potassium_mg = Math.round(2000 / 3);
+    const phosphorus_mg =
+      category === "透析患者"
+        ? Math.round((w * proteinPerKgMax * 15) / 3)
+        : Math.round(800 / 3);
+
+    const iron_mg =
+      gender === "female"
+        ? Number((8.5 / 3).toFixed(1))
+        : Number((7.3 / 3).toFixed(1));
+    const zinc_mg =
+      gender === "female"
+        ? Number((7.5 / 3).toFixed(1))
+        : Number((9.3 / 3).toFixed(1));
+
+    return {
+      energy_kcal,
+      protein_g,
+      salt_g,
+      potassium_mg,
+      phosphorus_mg,
+      iron_mg,
+      zinc_mg,
+    };
+  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly]);
+
   const traceMineralText = useMemo(() => {
     const ironDaily = gender === "female" ? "約6.5〜10.5mg/日（1食 約2.2〜3.5mg目安）" : "約7.0〜7.5mg/日（1食 約2.3〜2.5mg目安）";
     const zincDaily = gender === "female" ? "約7.0〜8.0mg/日（1食 約2.3〜2.7mg目安）" : "約9.0〜9.5mg/日（1食 約3.0〜3.2mg目安）";
     if (category === "透析患者") {
-      return `鉄 ${ironDaily}・亜鉛 ${zincDaily}（※貧血治療・ ESA/鉄剤・亜鉛製剤や採血値に合わせて個別調整）`;
+      return `鉄 ${ironDaily}・亜鉛 ${zincDaily}（※貧血治療・ESA/鉄剤・亜鉛製剤や採血値に合わせて個別調整）`;
     }
     if (category === "保存期CKD") {
       return `鉄 ${ironDaily}・亜鉛 ${zincDaily}（※腎性貧血・味覚低下・検査値に応じて個別調整）`;
@@ -320,7 +472,6 @@ export default function App() {
     return `鉄 ${ironDaily}・亜鉛 ${zincDaily}`;
   }, [category, gender]);
 
-  // 区分・ステージ・年齢別の詳細な栄養指標
   const nutritionGuideline = useMemo(() => {
     const w = bodyMetrics.activeWeight;
     const dailyKcal = bodyMetrics.dailyTargetKcal;
@@ -332,7 +483,6 @@ export default function App() {
       const mealProtMin = ((w * 0.9) / 3).toFixed(1);
       const mealProtMax = ((w * 1.2) / 3).toFixed(1);
 
-      // 透析ガイドライン基準：カリウム 2,000mg/日以下、リン たんぱく質(g)×15mg以下
       const maxProtForP = parseFloat(dailyProtMax);
       const dailyPMax = Math.round(maxProtForP * 15);
       const mealPMax = Math.round(dailyPMax / 3);
@@ -464,6 +614,72 @@ export default function App() {
     return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${Math.abs(diff)}kcal控えめです。エネルギー不足による低栄養・体力低下にならないよう必要量を意識しましょう。`;
   }, [result, bodyMetrics, category, ckdStage, ageGroupLabel, genderLabel, activityLabel, nutritionGuideline]);
 
+  // 7項目のゲージ配列
+  const nutrientGaugeItems = useMemo(() => {
+    const t = result?.total_nutrition || {};
+    return [
+      {
+        key: "energy",
+        label: "エネルギー",
+        value: t.energy_kcal,
+        unit: "kcal",
+        target: perMealTargets.energy_kcal,
+        mode: "target",
+      },
+      {
+        key: "protein",
+        label: "たんぱく質",
+        value: t.protein_g,
+        unit: "g",
+        target: perMealTargets.protein_g,
+        mode: "protein",
+      },
+      {
+        key: "salt",
+        label: "食塩",
+        value: t.salt_g,
+        unit: "g",
+        target: perMealTargets.salt_g,
+        mode: "limit",
+      },
+      {
+        key: "potassium",
+        label: "カリウム",
+        value: t.potassium_mg,
+        unit: "mg",
+        target: perMealTargets.potassium_mg,
+        mode: "limit",
+      },
+      {
+        key: "phosphorus",
+        label: "リン",
+        value: t.phosphorus_mg,
+        unit: "mg",
+        target: perMealTargets.phosphorus_mg,
+        mode: "limit",
+      },
+      {
+        key: "iron",
+        label: "鉄",
+        value: t.iron_mg,
+        unit: "mg",
+        target: perMealTargets.iron_mg,
+        mode: "target",
+      },
+      {
+        key: "zinc",
+        label: "亜鉛",
+        value: t.zinc_mg,
+        unit: "mg",
+        target: perMealTargets.zinc_mg,
+        mode: "target",
+      },
+    ].map((item) => ({
+      ...item,
+      evalInfo: evaluateNutrientRatio(item.value, item.target, item.mode),
+    }));
+  }, [result, perMealTargets]);
+
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
     if (!file && !imageData) return;
@@ -550,7 +766,6 @@ export default function App() {
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
           <h2 className="text-sm font-bold text-stone-700">ご利用者の設定</h2>
 
-          {/* 区分選択 */}
           <div className="grid grid-cols-3 gap-2">
             {["透析患者", "保存期CKD", "一般"].map((item) => (
               <button
@@ -568,7 +783,6 @@ export default function App() {
             ))}
           </div>
 
-          {/* 保存期CKDのステージ選択 */}
           {category === "保存期CKD" && (
             <div className="bg-stone-50 rounded-xl p-2.5 border border-stone-200/80 space-y-1.5">
               <div className="flex items-center justify-between">
@@ -594,7 +808,6 @@ export default function App() {
             </div>
           )}
 
-          {/* 年齢区分選択 */}
           <div>
             <span className="block text-[11px] text-stone-500 mb-1">年齢区分（フレイル・低栄養予防の考慮）</span>
             <div className="grid grid-cols-3 gap-2">
@@ -615,7 +828,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 性別・身長・体重・BMI */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div>
               <label className="block text-stone-500 mb-1">性別</label>
@@ -693,7 +905,6 @@ export default function App() {
             />
           </div>
 
-          {/* 栄養指標サマリーカード */}
           <div className="bg-teal-50/90 border border-teal-200/80 rounded-xl p-3 space-y-1.5 text-xs text-teal-950">
             <div className="flex items-center justify-between">
               <span className="font-bold text-teal-900">
@@ -817,42 +1028,41 @@ export default function App() {
               )}
             </div>
 
+            {/* 7項目の数値＆1食目安に対する達成率ゲージ */}
             {result.total_nutrition && (
-              <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 text-center text-xs">
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">エネルギー</div>
-                  <div className="font-bold">{result.total_nutrition.energy_kcal ?? "—"}</div>
-                  <div className="text-[10px]">kcal</div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold text-stone-700">1食目安に対する割合・ゲージ</h3>
+                  <span className="text-[10px] text-stone-500">※1日目安の1/3基準と比較</span>
                 </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">たんぱく質</div>
-                  <div className="font-bold">{result.total_nutrition.protein_g ?? "—"}</div>
-                  <div className="text-[10px]">g</div>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">食塩</div>
-                  <div className="font-bold">{result.total_nutrition.salt_g ?? "—"}</div>
-                  <div className="text-[10px]">g</div>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">カリウム</div>
-                  <div className="font-bold">{result.total_nutrition.potassium_mg ?? "—"}</div>
-                  <div className="text-[10px]">mg</div>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">リン</div>
-                  <div className="font-bold">{result.total_nutrition.phosphorus_mg ?? "—"}</div>
-                  <div className="text-[10px]">mg</div>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">鉄</div>
-                  <div className="font-bold">{result.total_nutrition.iron_mg ?? "—"}</div>
-                  <div className="text-[10px]">mg</div>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-2">
-                  <div className="text-[10px] text-stone-500">亜鉛</div>
-                  <div className="font-bold">{result.total_nutrition.zinc_mg ?? "—"}</div>
-                  <div className="text-[10px]">mg</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {nutrientGaugeItems.map((item) => (
+                    <div
+                      key={item.key}
+                      className="bg-stone-50 border border-stone-200/70 rounded-xl p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-stone-800">{item.label}</span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${item.evalInfo.badgeClass}`}>
+                          {item.evalInfo.percent !== null ? `${item.evalInfo.percent}%・${item.evalInfo.statusLabel}` : item.evalInfo.statusLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between text-[11px] text-stone-600">
+                        <span>
+                          <strong className="text-stone-900 text-xs">{item.value ?? "—"}</strong> {item.unit}
+                        </span>
+                        <span className="text-[10px] text-stone-500">
+                          目安 {item.target} {item.unit}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-stone-200 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${item.evalInfo.barClass}`}
+                          style={{ width: `${item.evalInfo.barWidth}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
