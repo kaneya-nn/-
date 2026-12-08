@@ -16,6 +16,10 @@ import {
   X,
   Pencil,
   Plus,
+  Utensils,
+  Refrigerator,
+  Droplets,
+  ChefHat,
 } from "lucide-react";
 
 const STORAGE_KEY = "dietitian_family_app_v1";
@@ -34,6 +38,7 @@ const DEFAULT_FAMILY_PROFILES = [
     activity: "normal",
     heightCm: "165",
     weightKg: "",
+    urineOutputMl: "0",
     detail: "",
   },
   {
@@ -46,7 +51,7 @@ const DEFAULT_FAMILY_PROFILES = [
     activity: "normal",
     heightCm: "168",
     weightKg: "64",
-    detail: "",
+    urineOutputMl: "0",
   },
   {
     id: "member_mother",
@@ -58,41 +63,96 @@ const DEFAULT_FAMILY_PROFILES = [
     activity: "normal",
     heightCm: "154",
     weightKg: "50",
+    urineOutputMl: "200",
     detail: "",
   },
 ];
 
-// 新規追加しやすい代表的な食材・料理プリセット（100gあたりの目安）
+// 新規追加・訂正用の代表的な食材・料理プリセット（100gあたりの目安・水分含む）
 const FOOD_PRESETS_PER_100G = [
   {
     label: "ごはん（白米）",
     defaultAmountG: 150,
-    per100g: { energy_kcal: 156, protein_g: 2.5, salt_g: 0, potassium_mg: 29, phosphorus_mg: 34, iron_mg: 0.1, zinc_mg: 0.6 },
+    per100g: {
+      energy_kcal: 156,
+      protein_g: 2.5,
+      salt_g: 0,
+      potassium_mg: 29,
+      phosphorus_mg: 34,
+      iron_mg: 0.1,
+      zinc_mg: 0.6,
+      water_ml: 60,
+    },
   },
   {
-    label: "味噌汁（具材込）",
+    label: "味噌汁・スープ（具材込）",
     defaultAmountG: 160,
-    per100g: { energy_kcal: 30, protein_g: 2.0, salt_g: 0.9, potassium_mg: 85, phosphorus_mg: 35, iron_mg: 0.4, zinc_mg: 0.3 },
+    per100g: {
+      energy_kcal: 30,
+      protein_g: 2.0,
+      salt_g: 0.9,
+      potassium_mg: 85,
+      phosphorus_mg: 35,
+      iron_mg: 0.4,
+      zinc_mg: 0.3,
+      water_ml: 90,
+    },
   },
   {
     label: "焼き魚（さば・鮭など）",
     defaultAmountG: 90,
-    per100g: { energy_kcal: 220, protein_g: 21.0, salt_g: 1.2, potassium_mg: 320, phosphorus_mg: 220, iron_mg: 1.0, zinc_mg: 0.9 },
+    per100g: {
+      energy_kcal: 220,
+      protein_g: 21.0,
+      salt_g: 1.2,
+      potassium_mg: 320,
+      phosphorus_mg: 220,
+      iron_mg: 1.0,
+      zinc_mg: 0.9,
+      water_ml: 62,
+    },
   },
   {
     label: "肉料理（鶏・豚・牛）",
     defaultAmountG: 100,
-    per100g: { energy_kcal: 230, protein_g: 19.5, salt_g: 1.0, potassium_mg: 280, phosphorus_mg: 190, iron_mg: 1.5, zinc_mg: 2.2 },
+    per100g: {
+      energy_kcal: 230,
+      protein_g: 19.5,
+      salt_g: 1.0,
+      potassium_mg: 280,
+      phosphorus_mg: 190,
+      iron_mg: 1.5,
+      zinc_mg: 2.2,
+      water_ml: 60,
+    },
   },
   {
     label: "野菜炒め・おひたし",
     defaultAmountG: 120,
-    per100g: { energy_kcal: 55, protein_g: 2.2, salt_g: 0.8, potassium_mg: 240, phosphorus_mg: 45, iron_mg: 0.8, zinc_mg: 0.3 },
+    per100g: {
+      energy_kcal: 55,
+      protein_g: 2.2,
+      salt_g: 0.8,
+      potassium_mg: 240,
+      phosphorus_mg: 45,
+      iron_mg: 0.8,
+      zinc_mg: 0.3,
+      water_ml: 85,
+    },
   },
   {
-    label: "卵料理（卵焼き・目玉焼き）",
-    defaultAmountG: 70,
-    per100g: { energy_kcal: 165, protein_g: 12.0, salt_g: 0.8, potassium_mg: 130, phosphorus_mg: 180, iron_mg: 1.7, zinc_mg: 1.3 },
+    label: "お茶・水・汁物追加分",
+    defaultAmountG: 150,
+    per100g: {
+      energy_kcal: 0,
+      protein_g: 0,
+      salt_g: 0,
+      potassium_mg: 5,
+      phosphorus_mg: 0,
+      iron_mg: 0,
+      zinc_mg: 0,
+      water_ml: 100,
+    },
   },
 ];
 
@@ -205,13 +265,47 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
-// 料理一覧から合計栄養を再計算するヘルパー
-function recalculateTotalFromDishes(dishes = [], fallbackTotal = {}) {
-  if (!Array.isArray(dishes) || dishes.length === 0) {
-    return fallbackTotal;
+// 料理名と量（g）から水分量（mL）を推定補完するヘルパー（APIがwater_mlを返さない場合用）
+function estimateDishWaterMl(dish) {
+  const existing = Number(dish?.nutrition?.water_ml);
+  if (!Number.isNaN(existing) && existing >= 0) return Math.round(existing);
+
+  const g = Number(dish?.estimated_amount_g) || 0;
+  const name = String(dish?.name || "");
+  if (/汁|スープ|お茶|水|コーヒー|紅茶|牛乳|ジュース|めんつゆ|ラーメン|うどん|そば/.test(name)) {
+    return Math.round(g * 0.88);
+  }
+  if (/おかゆ|雑炊|シチュー|カレー|煮物|おでん|鍋|豆腐|サラダ|おひたし|果物/.test(name)) {
+    return Math.round(g * 0.78);
+  }
+  return Math.round(g * 0.62);
+}
+
+// 料理一覧の栄養（水分含む）を正規化し合計を再計算するヘルパー
+function normalizeAndRecalculate(dishes = [], fallbackTotal = {}) {
+  const normalizedDishes = (Array.isArray(dishes) ? dishes : []).map((d) => {
+    const waterMl = estimateDishWaterMl(d);
+    return {
+      ...d,
+      nutrition: {
+        ...(d.nutrition || {}),
+        water_ml: waterMl,
+      },
+    };
+  });
+
+  if (normalizedDishes.length === 0) {
+    const fallbackWater = Number(fallbackTotal?.water_ml);
+    return {
+      dishes: normalizedDishes,
+      total_nutrition: {
+        ...fallbackTotal,
+        water_ml: !Number.isNaN(fallbackWater) ? Math.round(fallbackWater) : 0,
+      },
+    };
   }
 
-  const sums = dishes.reduce(
+  const sums = normalizedDishes.reduce(
     (acc, d) => {
       const n = d.nutrition || {};
       acc.energy_kcal += Number(n.energy_kcal) || 0;
@@ -221,6 +315,7 @@ function recalculateTotalFromDishes(dishes = [], fallbackTotal = {}) {
       acc.phosphorus_mg += Number(n.phosphorus_mg) || 0;
       acc.iron_mg += Number(n.iron_mg) || 0;
       acc.zinc_mg += Number(n.zinc_mg) || 0;
+      acc.water_ml += Number(n.water_ml) || 0;
       return acc;
     },
     {
@@ -231,28 +326,32 @@ function recalculateTotalFromDishes(dishes = [], fallbackTotal = {}) {
       phosphorus_mg: 0,
       iron_mg: 0,
       zinc_mg: 0,
+      water_ml: 0,
     }
   );
 
   return {
-    ...fallbackTotal,
-    energy_kcal: Math.round(sums.energy_kcal),
-    protein_g: Number(sums.protein_g.toFixed(1)),
-    salt_g: Number(sums.salt_g.toFixed(1)),
-    potassium_mg: Math.round(sums.potassium_mg),
-    phosphorus_mg: Math.round(sums.phosphorus_mg),
-    iron_mg: Number(sums.iron_mg.toFixed(1)),
-    zinc_mg: Number(sums.zinc_mg.toFixed(1)),
+    dishes: normalizedDishes,
+    total_nutrition: {
+      ...fallbackTotal,
+      energy_kcal: Math.round(sums.energy_kcal),
+      protein_g: Number(sums.protein_g.toFixed(1)),
+      salt_g: Number(sums.salt_g.toFixed(1)),
+      potassium_mg: Math.round(sums.potassium_mg),
+      phosphorus_mg: Math.round(sums.phosphorus_mg),
+      iron_mg: Number(sums.iron_mg.toFixed(1)),
+      zinc_mg: Number(sums.zinc_mg.toFixed(1)),
+      water_ml: Math.round(sums.water_ml),
+    },
   };
 }
 
-// 料理の量（g）変更時に栄養値を比例再計算するヘルパー
 function scaleDishNutrition(dish, newAmountG) {
   const safeNewG = Math.max(0, Number(newAmountG) || 0);
   const oldG = Number(dish.estimated_amount_g) || 100;
   const n = dish.nutrition || {};
+  const oldWater = estimateDishWaterMl(dish);
 
-  // 初回基準（1gあたり栄養値）を保持し、繰り返しの編集でも丸め誤差が積み上がらないようにする
   const basePerGram = dish._perGram || {
     energy_kcal: (Number(n.energy_kcal) || 0) / oldG,
     protein_g: (Number(n.protein_g) || 0) / oldG,
@@ -261,6 +360,7 @@ function scaleDishNutrition(dish, newAmountG) {
     phosphorus_mg: (Number(n.phosphorus_mg) || 0) / oldG,
     iron_mg: (Number(n.iron_mg) || 0) / oldG,
     zinc_mg: (Number(n.zinc_mg) || 0) / oldG,
+    water_ml: oldWater / oldG,
   };
 
   return {
@@ -277,6 +377,7 @@ function scaleDishNutrition(dish, newAmountG) {
       phosphorus_mg: Math.round(basePerGram.phosphorus_mg * safeNewG),
       iron_mg: Number((basePerGram.iron_mg * safeNewG).toFixed(1)),
       zinc_mg: Number((basePerGram.zinc_mg * safeNewG).toFixed(1)),
+      water_ml: Math.round(basePerGram.water_ml * safeNewG),
     },
   };
 }
@@ -310,19 +411,14 @@ const buildGoogleCalendarUrl = (result, targetContext = null) => {
   if (t.phosphorus_mg !== undefined) detailLines.push(`・リン：${t.phosphorus_mg} mg`);
   if (t.iron_mg !== undefined) detailLines.push(`・鉄：${t.iron_mg} mg`);
   if (t.zinc_mg !== undefined) detailLines.push(`・亜鉛：${t.zinc_mg} mg`);
+  if (t.water_ml !== undefined) detailLines.push(`・食事由来水分量：約 ${t.water_ml} mL`);
 
   if (dishes.length > 0) {
     detailLines.push("");
     detailLines.push("【料理ごと】");
     dishes.forEach((d) => {
-      const extraTrace = [
-        d.nutrition?.iron_mg !== undefined ? `鉄${d.nutrition.iron_mg}mg` : null,
-        d.nutrition?.zinc_mg !== undefined ? `亜鉛${d.nutrition.zinc_mg}mg` : null,
-      ]
-        .filter(Boolean)
-        .join(" / ");
       detailLines.push(
-        `・${d.name}（${d.estimated_amount_g}g）：${d.nutrition?.energy_kcal}kcal / 塩分${d.nutrition?.salt_g}g${extraTrace ? ` / ${extraTrace}` : ""}`
+        `・${d.name}（${d.estimated_amount_g}g）：${d.nutrition?.energy_kcal}kcal / 塩分${d.nutrition?.salt_g}g / 水分約${d.nutrition?.water_ml ?? estimateDishWaterMl(d)}mL`
       );
     });
   }
@@ -346,19 +442,10 @@ const buildGoogleCalendarUrl = (result, targetContext = null) => {
         `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcal} kcal（推定エネルギー必要量・活動レベル「${targetContext.activityLabel}」／1食あたり約 ${targetContext.mealTargetKcal} kcal）`
       );
     }
-    if (targetContext.proteinRangeText) {
-      detailLines.push(`・たんぱく質目安：${targetContext.proteinRangeText}`);
-    }
-    if (targetContext.saltAndMineralText) {
-      detailLines.push(`・食塩・リン・カリウム目安：${targetContext.saltAndMineralText}`);
-    }
-    if (targetContext.traceMineralText) {
-      detailLines.push(`・鉄・亜鉛の目安：${targetContext.traceMineralText}`);
-    }
-    if (t.energy_kcal !== undefined && targetContext.mealTargetKcal) {
-      const diffKcal = Math.round(Number(t.energy_kcal) - targetContext.mealTargetKcal);
-      const diffText = diffKcal > 0 ? `1食目安より +${diffKcal} kcal` : `1食目安より ${diffKcal} kcal`;
-      detailLines.push(`・今回のエネルギー比較：${diffText}`);
+    if (targetContext.category === "透析患者" && targetContext.dailyWaterLimitMl) {
+      detailLines.push(
+        `・1日の総水分目安（自尿${targetContext.urineOutputMl}mL＋500mL）：${targetContext.dailyWaterLimitMl} mL`
+      );
     }
   }
 
@@ -400,90 +487,41 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
 
   if (mode === "target") {
     if (percent < 70) {
-      return {
-        percent,
-        barWidth,
-        statusLabel: "控えめ",
-        barClass: "bg-amber-400",
-        badgeClass: "bg-amber-100 text-amber-900",
-      };
+      return { percent, barWidth, statusLabel: "控えめ", barClass: "bg-amber-400", badgeClass: "bg-amber-100 text-amber-900" };
     }
     if (percent <= 115) {
-      return {
-        percent,
-        barWidth,
-        statusLabel: "適正",
-        barClass: "bg-emerald-500",
-        badgeClass: "bg-emerald-100 text-emerald-900",
-      };
+      return { percent, barWidth, statusLabel: "適正", barClass: "bg-emerald-500", badgeClass: "bg-emerald-100 text-emerald-900" };
     }
-    return {
-      percent,
-      barWidth,
-      statusLabel: "やや多め",
-      barClass: "bg-rose-500",
-      badgeClass: "bg-rose-100 text-rose-900",
-    };
+    return { percent, barWidth, statusLabel: "やや多め", barClass: "bg-rose-500", badgeClass: "bg-rose-100 text-rose-900" };
   }
 
   if (mode === "protein") {
     if (percent < 65) {
-      return {
-        percent,
-        barWidth,
-        statusLabel: "少なめ",
-        barClass: "bg-amber-400",
-        badgeClass: "bg-amber-100 text-amber-900",
-      };
+      return { percent, barWidth, statusLabel: "少なめ", barClass: "bg-amber-400", badgeClass: "bg-amber-100 text-amber-900" };
     }
     if (percent <= 105) {
-      return {
-        percent,
-        barWidth,
-        statusLabel: "目安内",
-        barClass: "bg-teal-500",
-        badgeClass: "bg-teal-100 text-teal-900",
-      };
+      return { percent, barWidth, statusLabel: "目安内", barClass: "bg-teal-500", badgeClass: "bg-teal-100 text-teal-900" };
     }
-    return {
-      percent,
-      barWidth,
-      statusLabel: "超過注意",
-      barClass: "bg-rose-500",
-      badgeClass: "bg-rose-100 text-rose-900",
-    };
+    return { percent, barWidth, statusLabel: "超過注意", barClass: "bg-rose-500", badgeClass: "bg-rose-100 text-rose-900" };
   }
 
   if (percent <= 85) {
-    return {
-      percent,
-      barWidth,
-      statusLabel: "良好",
-      barClass: "bg-emerald-500",
-      badgeClass: "bg-emerald-100 text-emerald-900",
-    };
+    return { percent, barWidth, statusLabel: "良好", barClass: "bg-emerald-500", badgeClass: "bg-emerald-100 text-emerald-900" };
   }
   if (percent <= 105) {
-    return {
-      percent,
-      barWidth,
-      statusLabel: "目安付近",
-      barClass: "bg-amber-400",
-      badgeClass: "bg-amber-100 text-amber-900",
-    };
+    return { percent, barWidth, statusLabel: "目安付近", barClass: "bg-amber-400", badgeClass: "bg-amber-100 text-amber-900" };
   }
-  return {
-    percent,
-    barWidth,
-    statusLabel: "超過注意",
-    barClass: "bg-rose-500",
-    badgeClass: "bg-rose-100 text-rose-900",
-  };
+  return { percent, barWidth, statusLabel: "超過注意", barClass: "bg-rose-500", badgeClass: "bg-rose-100 text-rose-900" };
 }
 
 export default function App() {
   const cameraInputRef = useRef(null);
   const albumInputRef = useRef(null);
+  const fridgeCameraInputRef = useRef(null);
+  const fridgeAlbumInputRef = useRef(null);
+
+  // モード切り替え（meal: 食事記録・栄養分析 / fridge: 家にある食材から献立提案）
+  const [activeMode, setActiveMode] = useState("meal");
 
   // 家族プロフィール管理
   const [familyProfiles, setFamilyProfiles] = useState(DEFAULT_FAMILY_PROFILES);
@@ -501,6 +539,7 @@ export default function App() {
   const [detail, setDetail] = useState("");
   const [heightCm, setHeightCm] = useState("165");
   const [weightKg, setWeightKg] = useState("");
+  const [urineOutputMl, setUrineOutputMl] = useState("0");
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [notes, setNotes] = useState("");
 
@@ -516,6 +555,17 @@ export default function App() {
   const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
   const [customDishName, setCustomDishName] = useState("");
   const [customDishAmountG, setCustomDishAmountG] = useState("100");
+
+  // 家にある食材から献立提案＆作り方表示用state
+  const [fridgeImageData, setFridgeImageData] = useState(null);
+  const [fridgeNotes, setFridgeNotes] = useState("");
+  const [fridgeLoading, setFridgeLoading] = useState(false);
+  const [fridgeError, setFridgeError] = useState("");
+  const [detectedIngredients, setDetectedIngredients] = useState([]);
+  const [suggestedRecipes, setSuggestedRecipes] = useState([]);
+  const [selectedRecipeIndex, setSelectedRecipeIndex] = useState(null);
+  const [recipeDetailLoading, setRecipeDetailLoading] = useState(false);
+  const [recipeDetailsMap, setRecipeDetailsMap] = useState({});
 
   // 食事履歴（localStorage）
   const [mealHistory, setMealHistory] = useState([]);
@@ -551,16 +601,8 @@ export default function App() {
         setActivity(foundProfile.activity || "normal");
         setHeightCm(foundProfile.heightCm || "165");
         setWeightKg(foundProfile.weightKg || "");
+        setUrineOutputMl(foundProfile.urineOutputMl ?? "0");
         setDetail(foundProfile.detail || "");
-      } else {
-        if (saved.category) setCategory(saved.category);
-        if (saved.ckdStage) setCkdStage(saved.ckdStage);
-        if (saved.ageGroup) setAgeGroup(saved.ageGroup);
-        if (saved.gender) setGender(saved.gender);
-        if (saved.activity) setActivity(saved.activity);
-        if (saved.detail) setDetail(saved.detail);
-        if (saved.heightCm) setHeightCm(saved.heightCm);
-        if (saved.weightKg) setWeightKg(saved.weightKg);
       }
     } catch {
       // ignore storage errors
@@ -590,13 +632,14 @@ export default function App() {
           detail,
           heightCm,
           weightKg,
+          urineOutputMl,
           month,
         })
       );
     } catch {
       // ignore storage errors
     }
-  }, [activeProfileId, category, ckdStage, ageGroup, gender, activity, detail, heightCm, weightKg, month]);
+  }, [activeProfileId, category, ckdStage, ageGroup, gender, activity, detail, heightCm, weightKg, urineOutputMl, month]);
 
   const persistFamilyProfiles = (nextProfiles) => {
     setFamilyProfiles(nextProfiles);
@@ -617,6 +660,7 @@ export default function App() {
     setActivity(profile.activity || "normal");
     setHeightCm(profile.heightCm || "165");
     setWeightKg(profile.weightKg || "");
+    setUrineOutputMl(profile.urineOutputMl ?? "0");
     setDetail(profile.detail || "");
     setProfileSavedNotice(`${profile.name} に切り替えました`);
     setTimeout(() => setProfileSavedNotice(""), 2000);
@@ -636,6 +680,7 @@ export default function App() {
             activity,
             heightCm,
             weightKg,
+            urineOutputMl,
             detail,
           }
         : p
@@ -660,6 +705,7 @@ export default function App() {
       activity,
       heightCm,
       weightKg,
+      urineOutputMl,
       detail,
     };
     const next = [...familyProfiles, newProfile];
@@ -695,14 +741,16 @@ export default function App() {
     }
   };
 
-  // 解析結果の料理訂正を反映し、合計栄養と履歴も同期する
   const applyCorrectedDishes = (nextDishes) => {
     setResult((prev) => {
       if (!prev) return prev;
-      const nextTotal = recalculateTotalFromDishes(nextDishes, prev.total_nutrition);
+      const { dishes: normalizedDishes, total_nutrition: nextTotal } = normalizeAndRecalculate(
+        nextDishes,
+        prev.total_nutrition
+      );
       const updatedResult = {
         ...prev,
-        dishes: nextDishes,
+        dishes: normalizedDishes,
         total_nutrition: nextTotal,
         meta: {
           ...(prev.meta || {}),
@@ -711,7 +759,7 @@ export default function App() {
       };
 
       if (latestHistoryId) {
-        const dishNames = nextDishes.map((d) => d.name).filter(Boolean);
+        const dishNames = normalizedDishes.map((d) => d.name).filter(Boolean);
         const nextTitle = dishNames.length > 0 ? dishNames.join("・") : "食事記録";
         const nextHistory = mealHistory.map((item) =>
           item.id === latestHistoryId
@@ -719,7 +767,7 @@ export default function App() {
                 ...item,
                 title: nextTitle,
                 total_nutrition: nextTotal,
-                dishes: nextDishes,
+                dishes: normalizedDishes,
                 rawResult: updatedResult,
               }
             : item
@@ -769,6 +817,7 @@ export default function App() {
         phosphorus_mg: preset.per100g.phosphorus_mg / 100,
         iron_mg: preset.per100g.iron_mg / 100,
         zinc_mg: preset.per100g.zinc_mg / 100,
+        water_ml: preset.per100g.water_ml / 100,
       },
       nutrition: {
         energy_kcal: Math.round(preset.per100g.energy_kcal * ratio),
@@ -778,6 +827,7 @@ export default function App() {
         phosphorus_mg: Math.round(preset.per100g.phosphorus_mg * ratio),
         iron_mg: Number((preset.per100g.iron_mg * ratio).toFixed(1)),
         zinc_mg: Number((preset.per100g.zinc_mg * ratio).toFixed(1)),
+        water_ml: Math.round(preset.per100g.water_ml * ratio),
       },
     };
 
@@ -804,6 +854,17 @@ export default function App() {
 
   const isElderly = ageGroup === "65to74" || ageGroup === "75plus";
   const isLateElderly = ageGroup === "75plus";
+
+  // 透析患者の1日総水分目安（自尿 ＋ 500mL）
+  const parsedUrineMl = useMemo(() => {
+    const val = parseFloat(urineOutputMl);
+    return !Number.isNaN(val) && val >= 0 ? Math.round(val) : 0;
+  }, [urineOutputMl]);
+
+  const dailyWaterLimitMl = useMemo(() => {
+    if (category !== "透析患者") return null;
+    return parsedUrineMl + 500;
+  }, [category, parsedUrineMl]);
 
   const bodyMetrics = useMemo(() => {
     const h = parseFloat(heightCm);
@@ -888,6 +949,7 @@ export default function App() {
 
     const iron_mg = gender === "female" ? Number((8.5 / 3).toFixed(1)) : Number((7.3 / 3).toFixed(1));
     const zinc_mg = gender === "female" ? Number((7.5 / 3).toFixed(1)) : Number((9.3 / 3).toFixed(1));
+    const water_ml = dailyWaterLimitMl ? Math.round(dailyWaterLimitMl / 3) : null;
 
     return {
       energy_kcal,
@@ -897,8 +959,9 @@ export default function App() {
       phosphorus_mg,
       iron_mg,
       zinc_mg,
+      water_ml,
     };
-  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly]);
+  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly, dailyWaterLimitMl]);
 
   const dailyTargets = useMemo(() => {
     const w = bodyMetrics.activeWeight;
@@ -920,8 +983,9 @@ export default function App() {
       phosphorus_mg: category === "透析患者" ? Math.round(w * proteinPerKgMax * 15) : 800,
       iron_mg: gender === "female" ? 8.5 : 7.3,
       zinc_mg: gender === "female" ? 7.5 : 9.3,
+      water_ml: dailyWaterLimitMl,
     };
-  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly]);
+  }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly, dailyWaterLimitMl]);
 
   const traceMineralText = useMemo(() => {
     const ironDaily =
@@ -957,11 +1021,12 @@ export default function App() {
         badge: `透析患者・${ageGroupLabel}`,
         energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
         proteinText: `1日 ${dailyProtMin}〜${dailyProtMax}g（1食 ${mealProtMin}〜${mealProtMax}g）`,
-        saltAndMineralText: `食塩 6g/日未満（1食 2.0g未満）／ カリウム 2,000mg/日以下（1食 約${mealKMax}mg以下目安）／ リン たんぱく質×15mg以下（上限目安 約${dailyPMax}mg/日・1食 約${mealPMax}mg以下）／ 水分は体重増加に合わせて調整`,
+        saltAndMineralText: `食塩 6g/日未満（1食 2.0g未満）／ カリウム 2,000mg/日以下（1食 約${mealKMax}mg以下目安）／ リン たんぱく質×15mg以下（上限目安 約${dailyPMax}mg/日・1食 約${mealPMax}mg以下）`,
+        waterText: `1日 総水分目安 ${dailyWaterLimitMl}mL（自尿 ${parsedUrineMl}mL ＋ 500mL／食事由来水分を含む）`,
         traceMineralText,
         clinicalNote: isElderly
-          ? "高齢の透析患者さんではPEW・フレイル予防のためエネルギーとたんぱく質を確保しつつ、リン（P×15mg以下）やカリウム（2,000mg以下）、食塩（6g未満）を採血値に合わせて調整しましょう。"
-          : "透析ガイドラインに基づき、エネルギー・たんぱく質を確保しつつ、カリウム（2,000mg/日以下）・リン（たんぱく質×15mg/日以下）・食塩（6g/日未満）の蓄積を防ぎましょう。",
+          ? "高齢の透析患者さんではPEW・フレイル予防のためエネルギーとたんぱく質を確保しつつ、リン・カリウム・食塩・水分（自尿＋500mL）を採血値や体重増加に合わせて調整しましょう。"
+          : "透析ガイドラインに基づき、エネルギー・たんぱく質を確保しつつ、カリウム（2,000mg/日以下）・リン・食塩（6g/日未満）・総水分（自尿＋500mL）の蓄積を防ぎましょう。",
       };
     }
 
@@ -972,6 +1037,7 @@ export default function App() {
           energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
           proteinText: "過剰摂取を控える（目安 0.8〜1.0g/kg/日・厳格な制限は不要）",
           saltAndMineralText: "食塩 6g/日未満（1食 約2.0g以下目安）／ K・Pは検査値が高めなら個別調整",
+          waterText: "脱水予防のため適切な飲水を心がける（医師から水分指示がある場合は指示優先）",
           traceMineralText,
           clinicalNote:
             "2026年版基準に基づき、G1〜G2では厳しいたんぱく質制限よりも減塩と適正エネルギー維持、生活習慣の整えを重視します。",
@@ -984,6 +1050,7 @@ export default function App() {
           energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
           proteinText: `1日 ${(w * 0.8).toFixed(1)}〜${(w * 1.0).toFixed(1)}g（1食 ${((w * 0.8) / 3).toFixed(1)}〜${((w * 1.0) / 3).toFixed(1)}g目安）`,
           saltAndMineralText: "食塩 6g/日未満（1食 約2.0g以下）／ K・Pは血清値に応じて個別調整",
+          waterText: "脱水予防のため適切な飲水を心がける（浮腫や心不全合併時は医師指示優先）",
           traceMineralText,
           clinicalNote: isElderly
             ? "65歳以上ではフレイル・サルコペニア予防を優先し、一律の厳格制限よりも食事量とエネルギーの確保を重視します。"
@@ -1008,6 +1075,7 @@ export default function App() {
         energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal・エネルギー確保重視）`,
         proteinText: `1日 ${dailyProtMin}〜${dailyProtMax}g（1食 ${mealProtMin}〜${mealProtMax}g目安※医師指示優先）`,
         saltAndMineralText: `食塩 6g/日未満（1食 約2.0g以下）／ ${potassiumNote}`,
+        waterText: "むくみ・尿量・心機能に応じて医師指示を確認",
         traceMineralText,
         clinicalNote: isElderly
           ? `${ageGroupLabel}の${ckdStage}では、過度なたんぱく質・カリウム制限による低栄養や筋力低下を防ぐため、緩やかな個別調整と十分なエネルギー摂取（25〜35kcal/kg）が重視されます。`
@@ -1027,12 +1095,25 @@ export default function App() {
         gender === "female"
           ? "食塩 6.5g/日未満（1食 約2.0〜2.2g以下目安）／ K・Pはバランス食で自然摂取"
           : "食塩 7.5g/日未満（1食 約2.5g以下目安）／ K・Pはバランス食で自然摂取",
+      waterText: "こまめな水分補給を心がけましょう",
       traceMineralText,
       clinicalNote: isElderly
         ? "65歳以上では「メタボ予防」から「フレイル・低栄養予防」へ切り替え、たんぱく質とエネルギーをしっかり摂ることが大切です。"
         : "主食・主菜・副菜をそろえ、野菜や海藻・きのこ類も取り入れて塩分控えめのバランスを意識しましょう。",
     };
-  }, [category, ckdStage, ageGroupLabel, gender, bodyMetrics, isElderly, isLateElderly, traceMineralText, activityLabel]);
+  }, [
+    category,
+    ckdStage,
+    ageGroupLabel,
+    gender,
+    bodyMetrics,
+    isElderly,
+    isLateElderly,
+    traceMineralText,
+    dailyWaterLimitMl,
+    parsedUrineMl,
+    activityLabel,
+  ]);
 
   const targetContext = useMemo(
     () => ({
@@ -1052,11 +1133,26 @@ export default function App() {
       mealTargetKcalMin: bodyMetrics.mealTargetKcalMin,
       mealTargetKcalMax: bodyMetrics.mealTargetKcalMax,
       activityLabel,
+      urineOutputMl: parsedUrineMl,
+      dailyWaterLimitMl,
       proteinRangeText: nutritionGuideline.proteinText,
       saltAndMineralText: nutritionGuideline.saltAndMineralText,
       traceMineralText: nutritionGuideline.traceMineralText,
     }),
-    [memberName, category, ckdStage, ageGroup, ageGroupLabel, gender, genderLabel, activityLabel, bodyMetrics, nutritionGuideline]
+    [
+      memberName,
+      category,
+      ckdStage,
+      ageGroup,
+      ageGroupLabel,
+      gender,
+      genderLabel,
+      bodyMetrics,
+      activityLabel,
+      parsedUrineMl,
+      dailyWaterLimitMl,
+      nutritionGuideline,
+    ]
   );
 
   const calorieGuidanceComment = useMemo(() => {
@@ -1082,7 +1178,7 @@ export default function App() {
 
   const nutrientGaugeItems = useMemo(() => {
     const t = result?.total_nutrition || {};
-    return [
+    const items = [
       { key: "energy", label: "エネルギー", value: t.energy_kcal, unit: "kcal", target: perMealTargets.energy_kcal, mode: "target" },
       { key: "protein", label: "たんぱく質", value: t.protein_g, unit: "g", target: perMealTargets.protein_g, mode: "protein" },
       { key: "salt", label: "食塩", value: t.salt_g, unit: "g", target: perMealTargets.salt_g, mode: "limit" },
@@ -1090,11 +1186,24 @@ export default function App() {
       { key: "phosphorus", label: "リン", value: t.phosphorus_mg, unit: "mg", target: perMealTargets.phosphorus_mg, mode: "limit" },
       { key: "iron", label: "鉄", value: t.iron_mg, unit: "mg", target: perMealTargets.iron_mg, mode: "target" },
       { key: "zinc", label: "亜鉛", value: t.zinc_mg, unit: "mg", target: perMealTargets.zinc_mg, mode: "target" },
-    ].map((item) => ({
+    ];
+
+    if (category === "透析患者" && perMealTargets.water_ml) {
+      items.push({
+        key: "water",
+        label: "食事由来水分",
+        value: t.water_ml,
+        unit: "mL",
+        target: perMealTargets.water_ml,
+        mode: "limit",
+      });
+    }
+
+    return items.map((item) => ({
       ...item,
       evalInfo: evaluateNutrientRatio(item.value, item.target, item.mode),
     }));
-  }, [result, perMealTargets]);
+  }, [result, perMealTargets, category]);
 
   const availableHistoryDates = useMemo(() => {
     const set = new Set([getTodayDateKey()]);
@@ -1117,6 +1226,7 @@ export default function App() {
       phosphorus_mg: 0,
       iron_mg: 0,
       zinc_mg: 0,
+      water_ml: 0,
     };
 
     filteredDayHistory.forEach((entry) => {
@@ -1128,6 +1238,11 @@ export default function App() {
       sums.phosphorus_mg += Number(n.phosphorus_mg) || 0;
       sums.iron_mg += Number(n.iron_mg) || 0;
       sums.zinc_mg += Number(n.zinc_mg) || 0;
+      const entryWater =
+        n.water_ml !== undefined
+          ? Number(n.water_ml) || 0
+          : (entry.dishes || []).reduce((acc, d) => acc + estimateDishWaterMl(d), 0);
+      sums.water_ml += entryWater;
     });
 
     return {
@@ -1138,11 +1253,12 @@ export default function App() {
       phosphorus_mg: Math.round(sums.phosphorus_mg),
       iron_mg: Number(sums.iron_mg.toFixed(1)),
       zinc_mg: Number(sums.zinc_mg.toFixed(1)),
+      water_ml: Math.round(sums.water_ml),
     };
   }, [filteredDayHistory]);
 
   const dailyGaugeItems = useMemo(() => {
-    return [
+    const items = [
       { key: "energy", label: "エネルギー", value: dailyHistoryTotals.energy_kcal, unit: "kcal", target: dailyTargets.energy_kcal, mode: "target" },
       { key: "protein", label: "たんぱく質", value: dailyHistoryTotals.protein_g, unit: "g", target: dailyTargets.protein_g, mode: "protein" },
       { key: "salt", label: "食塩", value: dailyHistoryTotals.salt_g, unit: "g", target: dailyTargets.salt_g, mode: "limit" },
@@ -1150,11 +1266,30 @@ export default function App() {
       { key: "phosphorus", label: "リン", value: dailyHistoryTotals.phosphorus_mg, unit: "mg", target: dailyTargets.phosphorus_mg, mode: "limit" },
       { key: "iron", label: "鉄", value: dailyHistoryTotals.iron_mg, unit: "mg", target: dailyTargets.iron_mg, mode: "target" },
       { key: "zinc", label: "亜鉛", value: dailyHistoryTotals.zinc_mg, unit: "mg", target: dailyTargets.zinc_mg, mode: "target" },
-    ].map((item) => ({
+    ];
+
+    if (category === "透析患者" && dailyTargets.water_ml) {
+      items.push({
+        key: "water",
+        label: "食事由来水分",
+        value: dailyHistoryTotals.water_ml,
+        unit: "mL",
+        target: dailyTargets.water_ml,
+        mode: "limit",
+      });
+    }
+
+    return items.map((item) => ({
       ...item,
       evalInfo: evaluateNutrientRatio(item.value, item.target, item.mode),
     }));
-  }, [dailyHistoryTotals, dailyTargets]);
+  }, [dailyHistoryTotals, dailyTargets, category]);
+
+  // 透析患者の「その他の時間に飲んでいい目安量（残り飲水枠）」
+  const remainingDrinkableWaterMl = useMemo(() => {
+    if (category !== "透析患者" || !dailyWaterLimitMl) return null;
+    return dailyWaterLimitMl - dailyHistoryTotals.water_ml;
+  }, [category, dailyWaterLimitMl, dailyHistoryTotals.water_ml]);
 
   const handleDeleteHistoryItem = (id) => {
     const next = mealHistory.filter((item) => item.id !== id);
@@ -1163,6 +1298,7 @@ export default function App() {
     if (latestHistoryId === id) setLatestHistoryId(null);
   };
 
+  // ① 食事写真の解析
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
     if (!file && !imageData) return;
@@ -1181,12 +1317,15 @@ export default function App() {
       const stageDetail =
         category === "保存期CKD"
           ? `対象:${memberName || "未指定"} / CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / ${detail}`
-          : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / ${detail}`;
+          : category === "透析患者"
+            ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日水分目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500) / ${detail}`
+            : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / ${detail}`;
 
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode: "meal_analysis",
           imageBase64: currentImg.base64,
           mimeType: currentImg.mimeType,
           category,
@@ -1202,23 +1341,33 @@ export default function App() {
           dailyTargetKcalMin: bodyMetrics.dailyTargetKcalMin,
           dailyTargetKcalMax: bodyMetrics.dailyTargetKcalMax,
           activity: activityLabel,
+          dailyWaterLimitMl,
           month,
           notes: combinedNotes,
-          targetPerMeal: `${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.traceMineralText}`,
+          targetPerMeal: `${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`,
         }),
       });
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "解析に失敗しました");
-      setResult(json);
 
       if (json.status === "success") {
+        const { dishes: normalizedDishes, total_nutrition: normalizedTotal } = normalizeAndRecalculate(
+          json.dishes,
+          json.total_nutrition
+        );
+        const enrichedJson = {
+          ...json,
+          dishes: normalizedDishes,
+          total_nutrition: normalizedTotal,
+        };
+        setResult(enrichedJson);
+
         const now = new Date();
         const todayKey = getTodayDateKey(now);
-        const dishes = Array.isArray(json.dishes) ? json.dishes : [];
         const mealTitle =
-          dishes.length > 0
-            ? dishes
+          normalizedDishes.length > 0
+            ? normalizedDishes
                 .map((d) => d.name)
                 .filter(Boolean)
                 .join("・")
@@ -1233,21 +1382,175 @@ export default function App() {
           memberName: memberName || "",
           categoryBadge: `${memberName ? `${memberName}・` : ""}${nutritionGuideline.badge}`,
           thumbnailUrl: currentImg?.thumbnailUrl || null,
-          total_nutrition: json.total_nutrition || {},
-          dishes,
-          overall_summary: json.evaluation?.overall_summary || "",
-          rawResult: json,
+          total_nutrition: normalizedTotal,
+          dishes: normalizedDishes,
+          overall_summary: enrichedJson.evaluation?.overall_summary || "",
+          rawResult: enrichedJson,
         };
 
         setLatestHistoryId(entryId);
         const updatedHistory = [newEntry, ...mealHistory].slice(0, MAX_HISTORY_ITEMS);
         persistMealHistory(updatedHistory);
         setSelectedHistoryDate(todayKey);
+      } else {
+        setResult(json);
       }
     } catch (err) {
       setErrorMsg(err.message || "通信エラーが発生しました");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // ② 家にある食材の写真から献立提案
+  const handleFridgeFileChange = async (e) => {
+    const file = e?.target?.files?.[0];
+    if (!file && !fridgeImageData) return;
+
+    setFridgeError("");
+    setSelectedRecipeIndex(null);
+    setRecipeDetailsMap({});
+    try {
+      let currentImg = fridgeImageData;
+      if (file) {
+        currentImg = await compressImageToBase64(file);
+        setFridgeImageData(currentImg);
+      }
+
+      setFridgeLoading(true);
+      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg） / ${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${detail}`;
+
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "fridge_suggest",
+          imageBase64: currentImg.base64,
+          mimeType: currentImg.mimeType,
+          category,
+          ckdStage: category === "保存期CKD" ? ckdStage : null,
+          ageGroup: ageGroupLabel,
+          gender: genderLabel,
+          month,
+          detail: conditionSummary,
+          notes: fridgeNotes,
+          promptOverride: `あなたは日本の臨床経験豊富な管理栄養士です。写真に写っている家にある食材（冷蔵庫・キッチン食材）を読み取り、対象者（${conditionSummary}）の体調管理・塩分・カリウム・リン・水分・エネルギー目標に配慮したおすすめ料理を3〜4品提案してください。必ず次のJSON形式のみで返答してください：{"detected_ingredients":["食材1","食材2"],"suggestions":[{"title":"料理名","cook_time":"約15分","used_ingredients":["使う食材1","使う食材2"],"extra_seasonings":["醤油小さじ1","生姜"],"nutrition_point":"減塩・カリウム調整・栄養面のポイント","estimated_per_serving":{"energy_kcal":300,"protein_g":18.0,"salt_g":1.4,"potassium_mg":450,"phosphorus_mg":180,"water_ml":150}}]}`,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "食材の読み取りに失敗しました");
+
+      if (Array.isArray(json.suggestions) && json.suggestions.length > 0) {
+        setDetectedIngredients(Array.isArray(json.detected_ingredients) ? json.detected_ingredients : []);
+        setSuggestedRecipes(json.suggestions);
+      } else if (Array.isArray(json.dishes) && json.dishes.length > 0) {
+        // 既存バックエンドがdishes形式のみで返した場合のフォールバック
+        setDetectedIngredients(json.dishes.map((d) => d.name).filter(Boolean));
+        setSuggestedRecipes([
+          {
+            title: `${json.dishes.map((d) => d.name).slice(0, 2).join("と")}の減塩バランスおかず`,
+            cook_time: "約15分",
+            used_ingredients: json.dishes.map((d) => d.name).filter(Boolean),
+            extra_seasonings: ["だし汁", "減塩醤油", "香味野菜・レモン"],
+            nutrition_point: json.evaluation?.overall_summary || nutritionGuideline.clinicalNote,
+            estimated_per_serving: json.total_nutrition || {},
+          },
+        ]);
+      } else {
+        throw new Error("食材からおすすすめ料理を作成できませんでした。別の角度でもう一度お試しください。");
+      }
+    } catch (err) {
+      setFridgeError(err.message || "通信エラーが発生しました");
+    } finally {
+      setFridgeLoading(false);
+    }
+  };
+
+  // ③ 提案料理を選んだときの作り方表示
+  const handleSelectSuggestedRecipe = async (idx) => {
+    if (selectedRecipeIndex === idx) {
+      setSelectedRecipeIndex(null);
+      return;
+    }
+    setSelectedRecipeIndex(idx);
+
+    if (recipeDetailsMap[idx]) return;
+
+    const recipe = suggestedRecipes[idx];
+    if (!recipe) return;
+
+    setRecipeDetailLoading(true);
+    try {
+      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}） / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText}`;
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "recipe_detail",
+          imageBase64: fridgeImageData?.base64 || "",
+          mimeType: fridgeImageData?.mimeType || "image/jpeg",
+          category,
+          ckdStage: category === "保存期CKD" ? ckdStage : null,
+          ageGroup: ageGroupLabel,
+          gender: genderLabel,
+          month,
+          detail: conditionSummary,
+          notes: `料理名:${recipe.title} / 使う食材:${(recipe.used_ingredients || []).join("、")}`,
+          promptOverride: `あなたは日本の管理栄養士です。料理「${recipe.title}」（使用食材：${(recipe.used_ingredients || []).join("、")}）の1人分の作り方を、対象者（${conditionSummary}）向けにわかりやすく教えてください。透析・保存期CKDの場合は下ゆで・水さらし・減塩・水分控えめの工夫も入れてください。必ず次のJSON形式のみで返答してください：{"title":"${recipe.title}","ingredients_list":["材料1（分量）","材料2（分量）"],"steps":["手順1","手順2","手順3"],"dietitian_tips":"下ごしらえ・減塩・カリウム/リン/水分調整のコツ"}`,
+        }),
+      });
+
+      const json = await res.json();
+      if (res.ok && (Array.isArray(json.steps) || Array.isArray(json.ingredients_list))) {
+        setRecipeDetailsMap((prev) => ({
+          ...prev,
+          [idx]: {
+            ingredients_list: json.ingredients_list || recipe.used_ingredients || [],
+            steps: json.steps || [],
+            dietitian_tips: json.dietitian_tips || recipe.nutrition_point || "",
+          },
+        }));
+      } else {
+        // 既存バックエンド形式のフォールバック
+        const fallbackTips =
+          json?.evaluation?.actionable_tips?.map((t) => `${t.action}（${t.expected_effect}）`).join(" ／ ") ||
+          recipe.nutrition_point ||
+          nutritionGuideline.clinicalNote;
+        setRecipeDetailsMap((prev) => ({
+          ...prev,
+          [idx]: {
+            ingredients_list: [
+              ...(recipe.used_ingredients || []).map((item) => `${item}（適量）`),
+              ...(recipe.extra_seasonings || []),
+            ],
+            steps: [
+              "食材を食べやすい大きさに切り、必要に応じて下ゆでや水さらしをしてカリウム・余分な塩分を抑えます。",
+              "フライパンまたは鍋で火を通し、だしや香味野菜・香辛料の風味を活かして少量の調味料で仕上げます。",
+              "汁気は残さず盛り付けると、減塩と水分管理の両方につながります。",
+            ],
+            dietitian_tips: fallbackTips,
+          },
+        }));
+      }
+    } catch {
+      setRecipeDetailsMap((prev) => ({
+        ...prev,
+        [idx]: {
+          ingredients_list: [
+            ...(recipe.used_ingredients || []).map((item) => `${item}（適量）`),
+            ...(recipe.extra_seasonings || []),
+          ],
+          steps: [
+            "食材を食べやすい大きさに切ります（カリウム制限がある場合は水にさらすか下ゆでします）。",
+            "だしや香辛料・お酢・柑橘などを活用して、少量の調味料で調理します。",
+            "皿に盛り付けて完成です。",
+          ],
+          dietitian_tips: recipe.nutrition_point || nutritionGuideline.clinicalNote,
+        },
+      }));
+    } finally {
+      setRecipeDetailLoading(false);
     }
   };
 
@@ -1398,6 +1701,33 @@ export default function App() {
             ))}
           </div>
 
+          {category === "透析患者" && (
+            <div className="bg-sky-50/90 rounded-xl p-2.5 border border-sky-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-sky-900 flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5 text-sky-600" />
+                  1日の水分管理（自尿 ＋ 500mL）
+                </span>
+                <span className="text-xs font-bold text-sky-950">
+                  1日総水分目安：{dailyWaterLimitMl} mL
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <label className="text-sky-900 shrink-0">1日の自尿量：</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  value={urineOutputMl}
+                  onChange={(e) => setUrineOutputMl(e.target.value)}
+                  placeholder="0"
+                  className="w-24 rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-right font-bold"
+                />
+                <span className="text-sky-900">mL（無尿なら0）</span>
+              </div>
+            </div>
+          )}
+
           {category === "保存期CKD" && (
             <div className="bg-stone-50 rounded-xl p-2.5 border border-stone-200/80 space-y-1.5">
               <div className="flex items-center justify-between">
@@ -1509,17 +1839,6 @@ export default function App() {
             />
           </div>
 
-          <div>
-            <label className="block text-xs text-stone-500 mb-1">食事の補足（残した量・アレルギーなど）</label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="例：汁物は半分残しました"
-              className="w-full rounded-lg border border-stone-200 px-3 py-1.5 text-sm"
-            />
-          </div>
-
           <div className="bg-teal-50/90 border border-teal-200/80 rounded-xl p-3 space-y-1.5 text-xs text-teal-950">
             <div className="flex items-center justify-between">
               <span className="font-bold text-teal-900">
@@ -1533,6 +1852,9 @@ export default function App() {
               <li>・<span className="font-semibold">エネルギー：</span>{nutritionGuideline.energyText}</li>
               <li>・<span className="font-semibold">たんぱく質：</span>{nutritionGuideline.proteinText}</li>
               <li>・<span className="font-semibold">食塩・リン・カリウム：</span>{nutritionGuideline.saltAndMineralText}</li>
+              {category === "透析患者" && (
+                <li>・<span className="font-semibold">水分：</span>{nutritionGuideline.waterText}</li>
+              )}
               <li>・<span className="font-semibold">鉄・亜鉛：</span>{nutritionGuideline.traceMineralText}</li>
             </ul>
             <p className="text-[11px] text-teal-900/90 bg-white/75 rounded-lg px-2.5 py-1.5 leading-relaxed">
@@ -1541,504 +1863,824 @@ export default function App() {
           </div>
         </section>
 
-        {/* カメラ撮影・写真選択 */}
-        <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => handleFileChange(e)}
-          />
-          <input
-            ref={albumInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => handleFileChange(e)}
-          />
+        {/* モード切り替えタブ */}
+        <div className="grid grid-cols-2 gap-2 bg-stone-200/70 p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setActiveMode("meal")}
+            className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition ${
+              activeMode === "meal"
+                ? "bg-white text-teal-800 shadow-sm"
+                : "text-stone-600 hover:text-stone-800"
+            }`}
+          >
+            <Utensils className="w-4 h-4" />
+            ① 食べた食事を記録・分析
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveMode("fridge")}
+            className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition ${
+              activeMode === "fridge"
+                ? "bg-white text-teal-800 shadow-sm"
+                : "text-stone-600 hover:text-stone-800"
+            }`}
+          >
+            <Refrigerator className="w-4 h-4" />
+            ② 食材から献立＆作り方提案
+          </button>
+        </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
-            >
-              <Camera className="w-4 h-4" />
-              カメラで撮る
-            </button>
-            <button
-              type="button"
-              onClick={() => albumInputRef.current?.click()}
-              className="flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold py-3 rounded-xl text-sm"
-            >
-              <ImageIcon className="w-4 h-4" />
-              アルバムから選ぶ
-            </button>
-          </div>
-
-          {imageData && (
-            <div className="space-y-2">
-              <img
-                src={imageData.previewUrl}
-                alt="食事の写真"
-                className="w-full max-h-64 object-cover rounded-xl border border-stone-200"
-              />
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handleFileChange({ target: { files: [] } })}
-                className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-sm"
-              >
-                <Sparkles className="w-4 h-4" />
-                {loading
-                  ? "管理栄養士が分析中..."
-                  : `${memberName ? `${memberName}の` : ""}この写真で栄養相談する`}
-              </button>
-            </div>
-          )}
-
-          {errorMsg && (
-            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl p-3">
-              {errorMsg}
-            </p>
-          )}
-        </section>
-
-        {/* 解析結果 */}
-        {result && result.status === "needs_clarification" && (
-          <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
-            <p className="text-sm font-bold text-amber-900">管理栄養士からの確認</p>
-            <p className="text-sm text-amber-950">{result.clarification_question}</p>
-            <input
-              type="text"
-              value={clarificationAnswer}
-              onChange={(e) => setClarificationAnswer(e.target.value)}
-              placeholder="例：大皿の1/4くらいを食べました"
-              className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => handleFileChange({ target: { files: [] } }, clarificationAnswer)}
-              className="bg-amber-600 text-white text-xs font-bold px-4 py-2 rounded-xl"
-            >
-              この内容で再解析する
-            </button>
-          </section>
-        )}
-
-        {result && result.status === "success" && (
-          <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] text-stone-500">
-                {result.meta?.disclaimer || "写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"}
-              </p>
-              {result.meta?.is_corrected && (
-                <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full shrink-0">
-                  食材訂正反映済
-                </span>
-              )}
-            </div>
-
-            <div className="bg-teal-50/70 rounded-xl p-3 space-y-2">
-              <h2 className="text-sm font-bold text-teal-900">
-                {memberName ? `${memberName}の` : ""}今回の食事の総合評価
-              </h2>
-              <p className="text-sm text-stone-800 leading-relaxed">{result.evaluation?.overall_summary}</p>
-              {calorieGuidanceComment && (
-                <p className="text-xs text-teal-950 bg-white/80 rounded-lg p-2.5 leading-relaxed border border-teal-100">
-                  <span className="font-bold">個別栄養指標コメント：</span>
-                  {calorieGuidanceComment}
-                </p>
-              )}
-            </div>
-
-            {result.total_nutrition && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-stone-700">1食目安に対する割合・ゲージ</h3>
-                  <span className="text-[10px] text-stone-500">※1日目安の1/3基準と比較</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {nutrientGaugeItems.map((item) => (
-                    <div
-                      key={item.key}
-                      className="bg-stone-50 border border-stone-200/70 rounded-xl p-2.5 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-stone-800">{item.label}</span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${item.evalInfo.badgeClass}`}>
-                          {item.evalInfo.percent !== null ? `${item.evalInfo.percent}%・${item.evalInfo.statusLabel}` : item.evalInfo.statusLabel}
-                        </span>
-                      </div>
-                      <div className="flex items-baseline justify-between text-[11px] text-stone-600">
-                        <span>
-                          <strong className="text-stone-900 text-xs">{item.value ?? "—"}</strong> {item.unit}
-                        </span>
-                        <span className="text-[10px] text-stone-500">
-                          目安 {item.target} {item.unit}
-                        </span>
-                      </div>
-                      <div className="w-full h-2 bg-stone-200 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${item.evalInfo.barClass}`}
-                          style={{ width: `${item.evalInfo.barWidth}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
+        {/* ============================================================
+            ① 食べた食事を記録・栄養分析モード
+           ============================================================ */}
+        {activeMode === "meal" && (
+          <>
+            <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
+              <div>
+                <label className="block text-xs text-stone-500 mb-1">食事の補足（残した量・一緒に飲んだお茶の量など）</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="例：汁物は半分残しました／お茶をコップ1杯飲みました"
+                  className="w-full rounded-lg border border-stone-200 px-3 py-1.5 text-sm"
+                />
               </div>
-            )}
 
-            {/* 料理ごとの目安＋食材・量の訂正UI */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-stone-700">料理・食材ごとの目安</h3>
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => handleFileChange(e)}
+              />
+              <input
+                ref={albumInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleFileChange(e)}
+              />
+
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsEditingDishes((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border transition ${
-                    isEditingDishes
-                      ? "bg-amber-500 text-white border-amber-500"
-                      : "bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200"
-                  }`}
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
                 >
-                  <Pencil className="w-3 h-3" />
-                  {isEditingDishes ? "訂正を完了" : "食材・量を訂正"}
+                  <Camera className="w-4 h-4" />
+                  食事をカメラで撮る
+                </button>
+                <button
+                  type="button"
+                  onClick={() => albumInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold py-3 rounded-xl text-sm"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  アルバムから選ぶ
                 </button>
               </div>
 
-              {Array.isArray(result.dishes) && result.dishes.length > 0 ? (
-                <div className="space-y-1.5">
-                  {result.dishes.map((d, i) => (
-                    <div key={i} className="bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-2 text-xs space-y-2">
-                      {!isEditingDishes ? (
-                        <div className="flex justify-between items-center gap-2">
-                          <div>
-                            <span className="font-bold text-stone-800">{d.name}</span>
-                            <span className="text-stone-500 ml-2">({d.estimated_amount_g}g)</span>
-                          </div>
-                          <div className="text-stone-600 text-right">
-                            <div>{d.nutrition?.energy_kcal}kcal / 塩分{d.nutrition?.salt_g}g</div>
-                            {(d.nutrition?.iron_mg !== undefined || d.nutrition?.zinc_mg !== undefined) && (
-                              <div className="text-[10px] text-stone-500">
-                                {d.nutrition?.iron_mg !== undefined ? `鉄 ${d.nutrition.iron_mg}mg` : ""}
-                                {d.nutrition?.iron_mg !== undefined && d.nutrition?.zinc_mg !== undefined ? " / " : ""}
-                                {d.nutrition?.zinc_mg !== undefined ? `亜鉛 ${d.nutrition.zinc_mg}mg` : ""}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={d.name || ""}
-                              onChange={(e) => handleDishNameChange(i, e.target.value)}
-                              placeholder="料理・食材名"
-                              className="flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-bold"
-                            />
-                            <input
-                              type="number"
-                              min="0"
-                              step="5"
-                              value={d.estimated_amount_g ?? ""}
-                              onChange={(e) => handleDishAmountChange(i, e.target.value)}
-                              className="w-20 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs text-right"
-                            />
-                            <span className="text-stone-500">g</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDish(i)}
-                              title="この料理を削除"
-                              className="p-1 text-stone-400 hover:text-rose-600 rounded"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <div className="text-[10px] text-stone-500 flex justify-between">
-                            <span>
-                              {d.nutrition?.energy_kcal}kcal / たんぱく質{d.nutrition?.protein_g}g / 塩分{d.nutrition?.salt_g}g
-                            </span>
-                            <span>
-                              K {d.nutrition?.potassium_mg}mg / P {d.nutrition?.phosphorus_mg}mg / 鉄{d.nutrition?.iron_mg}mg / 亜鉛{d.nutrition?.zinc_mg}mg
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+              {imageData && (
+                <div className="space-y-2">
+                  <img
+                    src={imageData.previewUrl}
+                    alt="食事の写真"
+                    className="w-full max-h-64 object-cover rounded-xl border border-stone-200"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleFileChange({ target: { files: [] } })}
+                    className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-sm"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {loading
+                      ? "管理栄養士が分析中..."
+                      : `${memberName ? `${memberName}の` : ""}この写真で栄養相談する`}
+                  </button>
                 </div>
-              ) : (
-                <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-2.5">
-                  料理データがありません。「食材・量を訂正」から追加できます。
+              )}
+
+              {errorMsg && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl p-3">
+                  {errorMsg}
                 </p>
               )}
+            </section>
 
-              {/* 訂正モード時の料理・食材追加パネル */}
-              {isEditingDishes && (
-                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 space-y-2 text-xs">
-                  <p className="font-bold text-amber-950">見落とし・追加の食材や料理を足す</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    <select
-                      value={selectedPresetIdx}
-                      onChange={(e) => {
-                        const idx = Number(e.target.value);
-                        setSelectedPresetIdx(idx);
-                        setCustomDishAmountG(String(FOOD_PRESETS_PER_100G[idx]?.defaultAmountG || 100));
-                      }}
-                      className="rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
-                    >
-                      {FOOD_PRESETS_PER_100G.map((p, idx) => (
-                        <option key={p.label} value={idx}>
-                          目安：{p.label}（標準{p.defaultAmountG}g）
-                        </option>
+            {/* 解析結果 */}
+            {result && result.status === "needs_clarification" && (
+              <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+                <p className="text-sm font-bold text-amber-900">管理栄養士からの確認</p>
+                <p className="text-sm text-amber-950">{result.clarification_question}</p>
+                <input
+                  type="text"
+                  value={clarificationAnswer}
+                  onChange={(e) => setClarificationAnswer(e.target.value)}
+                  placeholder="例：大皿の1/4くらいを食べました"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleFileChange({ target: { files: [] } }, clarificationAnswer)}
+                  className="bg-amber-600 text-white text-xs font-bold px-4 py-2 rounded-xl"
+                >
+                  この内容で再解析する
+                </button>
+              </section>
+            )}
+
+            {result && result.status === "success" && (
+              <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-stone-500">
+                    {result.meta?.disclaimer || "写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"}
+                  </p>
+                  {result.meta?.is_corrected && (
+                    <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full shrink-0">
+                      食材訂正反映済
+                    </span>
+                  )}
+                </div>
+
+                <div className="bg-teal-50/70 rounded-xl p-3 space-y-2">
+                  <h2 className="text-sm font-bold text-teal-900">
+                    {memberName ? `${memberName}の` : ""}今回の食事の総合評価
+                  </h2>
+                  <p className="text-sm text-stone-800 leading-relaxed">{result.evaluation?.overall_summary}</p>
+                  {calorieGuidanceComment && (
+                    <p className="text-xs text-teal-950 bg-white/80 rounded-lg p-2.5 leading-relaxed border border-teal-100">
+                      <span className="font-bold">個別栄養指標コメント：</span>
+                      {calorieGuidanceComment}
+                    </p>
+                  )}
+                </div>
+
+                {result.total_nutrition && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-stone-700">1食目安に対する割合・ゲージ</h3>
+                      <span className="text-[10px] text-stone-500">※1日目安の1/3基準と比較</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {nutrientGaugeItems.map((item) => (
+                        <div
+                          key={item.key}
+                          className="bg-stone-50 border border-stone-200/70 rounded-xl p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-stone-800">{item.label}</span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${item.evalInfo.badgeClass}`}>
+                              {item.evalInfo.percent !== null ? `${item.evalInfo.percent}%・${item.evalInfo.statusLabel}` : item.evalInfo.statusLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between text-[11px] text-stone-600">
+                            <span>
+                              <strong className="text-stone-900 text-xs">{item.value ?? "—"}</strong> {item.unit}
+                            </span>
+                            <span className="text-[10px] text-stone-500">
+                              目安 {item.target} {item.unit}
+                            </span>
+                          </div>
+                          <div className="w-full h-2 bg-stone-200 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${item.evalInfo.barClass}`}
+                              style={{ width: `${item.evalInfo.barWidth}%` }}
+                            />
+                          </div>
+                        </div>
                       ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={customDishName}
-                      onChange={(e) => setCustomDishName(e.target.value)}
-                      placeholder="料理・食材名（空欄なら目安名）"
-                      className="rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
-                    />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="10"
-                      step="10"
-                      value={customDishAmountG}
-                      onChange={(e) => setCustomDishAmountG(e.target.value)}
-                      className="w-24 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs text-right"
-                    />
-                    <span className="text-stone-600">g</span>
+                )}
+
+                {/* 料理ごとの目安＋食材・量の訂正UI */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-stone-700">料理・食材ごとの目安</h3>
                     <button
                       type="button"
-                      onClick={handleAddPresetDish}
-                      className="ml-auto inline-flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs"
+                      onClick={() => setIsEditingDishes((prev) => !prev)}
+                      className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border transition ${
+                        isEditingDishes
+                          ? "bg-amber-500 text-white border-amber-500"
+                          : "bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200"
+                      }`}
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      追加して再計算
+                      <Pencil className="w-3 h-3" />
+                      {isEditingDishes ? "訂正を完了" : "食材・量を訂正"}
                     </button>
+                  </div>
+
+                  {Array.isArray(result.dishes) && result.dishes.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {result.dishes.map((d, i) => (
+                        <div key={i} className="bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-2 text-xs space-y-2">
+                          {!isEditingDishes ? (
+                            <div className="flex justify-between items-center gap-2">
+                              <div>
+                                <span className="font-bold text-stone-800">{d.name}</span>
+                                <span className="text-stone-500 ml-2">({d.estimated_amount_g}g)</span>
+                              </div>
+                              <div className="text-stone-600 text-right">
+                                <div>
+                                  {d.nutrition?.energy_kcal}kcal / 塩分{d.nutrition?.salt_g}g
+                                  {category === "透析患者" && (
+                                    <span className="text-sky-700 font-semibold">
+                                      {" "}
+                                      / 水分{d.nutrition?.water_ml ?? estimateDishWaterMl(d)}mL
+                                    </span>
+                                  )}
+                                </div>
+                                {(d.nutrition?.iron_mg !== undefined || d.nutrition?.zinc_mg !== undefined) && (
+                                  <div className="text-[10px] text-stone-500">
+                                    {d.nutrition?.iron_mg !== undefined ? `鉄 ${d.nutrition.iron_mg}mg` : ""}
+                                    {d.nutrition?.iron_mg !== undefined && d.nutrition?.zinc_mg !== undefined ? " / " : ""}
+                                    {d.nutrition?.zinc_mg !== undefined ? `亜鉛 ${d.nutrition.zinc_mg}mg` : ""}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={d.name || ""}
+                                  onChange={(e) => handleDishNameChange(i, e.target.value)}
+                                  placeholder="料理・食材名"
+                                  className="flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-bold"
+                                />
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="5"
+                                  value={d.estimated_amount_g ?? ""}
+                                  onChange={(e) => handleDishAmountChange(i, e.target.value)}
+                                  className="w-20 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs text-right"
+                                />
+                                <span className="text-stone-500">g</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDish(i)}
+                                  title="この料理を削除"
+                                  className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <div className="text-[10px] text-stone-500 flex flex-wrap justify-between gap-1">
+                                <span>
+                                  {d.nutrition?.energy_kcal}kcal / たんぱく質{d.nutrition?.protein_g}g / 塩分{d.nutrition?.salt_g}g / 水分約{d.nutrition?.water_ml ?? estimateDishWaterMl(d)}mL
+                                </span>
+                                <span>
+                                  K {d.nutrition?.potassium_mg}mg / P {d.nutrition?.phosphorus_mg}mg / 鉄{d.nutrition?.iron_mg}mg / 亜鉛{d.nutrition?.zinc_mg}mg
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-2.5">
+                      料理データがありません。「食材・量を訂正」から追加できます。
+                    </p>
+                  )}
+
+                  {isEditingDishes && (
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 space-y-2 text-xs">
+                      <p className="font-bold text-amber-950">見落とし・追加の食材や料理を足す</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <select
+                          value={selectedPresetIdx}
+                          onChange={(e) => {
+                            const idx = Number(e.target.value);
+                            setSelectedPresetIdx(idx);
+                            setCustomDishAmountG(String(FOOD_PRESETS_PER_100G[idx]?.defaultAmountG || 100));
+                          }}
+                          className="rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                        >
+                          {FOOD_PRESETS_PER_100G.map((p, idx) => (
+                            <option key={p.label} value={idx}>
+                              目安：{p.label}（標準{p.defaultAmountG}g）
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={customDishName}
+                          onChange={(e) => setCustomDishName(e.target.value)}
+                          placeholder="料理・食材名（空欄なら目安名）"
+                          className="rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="10"
+                          step="10"
+                          value={customDishAmountG}
+                          onChange={(e) => setCustomDishAmountG(e.target.value)}
+                          className="w-24 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs text-right"
+                        />
+                        <span className="text-stone-600">g</span>
+                        <button
+                          type="button"
+                          onClick={handleAddPresetDish}
+                          className="ml-auto inline-flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          追加して再計算
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {Array.isArray(result.evaluation?.good_points) && result.evaluation.good_points.length > 0 && (
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold text-emerald-700">良い点</h3>
+                    {result.evaluation.good_points.map((gp, i) => (
+                      <p key={i} className="text-xs text-stone-700 bg-emerald-50/70 rounded-xl p-2.5">
+                        <span className="font-bold">{gp.title}：</span>
+                        {gp.detail}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(result.evaluation?.caution_points) && result.evaluation.caution_points.length > 0 && (
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold text-amber-800">気をつけたい点</h3>
+                    {result.evaluation.caution_points.map((cp, i) => (
+                      <p key={i} className="text-xs text-stone-700 bg-amber-50/80 rounded-xl p-2.5">
+                        <span className="font-bold">【{cp.target_dish}】</span>
+                        {cp.detail}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(result.evaluation?.actionable_tips) && result.evaluation.actionable_tips.length > 0 && (
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold text-teal-800">おすすめのちょい工夫</h3>
+                    {result.evaluation.actionable_tips.map((tip, i) => (
+                      <p key={i} className="text-xs text-stone-700 bg-teal-50/70 rounded-xl p-2.5">
+                        <span className="font-bold">{tip.action}</span>（{tip.expected_effect}）
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {result.evaluation?.warm_closing_message && (
+                  <p className="text-sm text-stone-800 font-medium pt-1">
+                    {result.evaluation.warm_closing_message}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveToCalendar(result, targetContext)}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
+                >
+                  <Calendar size={16} />
+                  <span>食事記録カレンダーに保存</span>
+                </button>
+              </section>
+            )}
+
+            {/* スマホ内の食事履歴一覧＆1日合算表示 */}
+            <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-teal-600" />
+                  食事履歴と1日の合算
+                </h2>
+                <select
+                  value={selectedHistoryDate}
+                  onChange={(e) => setSelectedHistoryDate(e.target.value)}
+                  className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700"
+                >
+                  {availableHistoryDates.map((dateStr) => (
+                    <option key={dateStr} value={dateStr}>
+                      {dateStr === getTodayDateKey() ? `${dateStr}（今日）` : dateStr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {filteredDayHistory.length === 0 ? (
+                <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-3 text-center">
+                  この日の食事記録はまだありません。写真を解析すると自動でここに記録されます。
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {/* 透析患者向け：1日の水分収支＆残り飲水可能量カード */}
+                  {category === "透析患者" && dailyWaterLimitMl !== null && (
+                    <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-sky-950 flex items-center gap-1">
+                          <Droplets className="w-4 h-4 text-sky-600" />
+                          1日の水分バランス（自尿{parsedUrineMl}mL＋500mL）
+                        </span>
+                        <span className="text-[11px] font-bold text-sky-900">
+                          総目安 {dailyWaterLimitMl} mL
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                        <div className="bg-white/90 rounded-lg p-2 border border-sky-100">
+                          <span className="block text-[10px] text-stone-500">食事から摂った水分</span>
+                          <span className="font-bold text-stone-900 text-sm">
+                            約 {dailyHistoryTotals.water_ml} mL
+                          </span>
+                        </div>
+                        <div
+                          className={`rounded-lg p-2 border ${
+                            remainingDrinkableWaterMl >= 0
+                              ? "bg-white/90 border-sky-100"
+                              : "bg-rose-50 border-rose-200"
+                          }`}
+                        >
+                          <span className="block text-[10px] text-stone-500">
+                            その他の時間に飲んでいい目安
+                          </span>
+                          <span
+                            className={`font-bold text-sm ${
+                              remainingDrinkableWaterMl >= 0 ? "text-sky-800" : "text-rose-700"
+                            }`}
+                          >
+                            {remainingDrinkableWaterMl >= 0
+                              ? `あと 約 ${remainingDrinkableWaterMl} mL`
+                              : `${Math.abs(remainingDrinkableWaterMl)} mL 超過`}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-sky-900/80">
+                        ※薬を飲む水・お茶・氷なども含めて調整し、透析間の体重増加もあわせて確認してください。
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-950">
+                        {selectedHistoryDate === getTodayDateKey() ? "今日" : selectedHistoryDate}の合計（{filteredDayHistory.length}食分）
+                      </span>
+                      <span className="text-[11px] font-semibold text-emerald-800">
+                        {dailyHistoryTotals.energy_kcal} / {dailyTargets.energy_kcal} kcal
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {dailyGaugeItems.map((item) => (
+                        <div key={item.key} className="bg-white/90 rounded-lg px-2.5 py-1.5 border border-emerald-100 space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-stone-700">{item.label}</span>
+                            <span className="text-stone-600">
+                              <strong className="text-stone-900">{item.value}</strong> / {item.target} {item.unit}
+                              {item.evalInfo.percent !== null ? ` (${item.evalInfo.percent}%)` : ""}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${item.evalInfo.barClass}`}
+                              style={{ width: `${item.evalInfo.barWidth}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {filteredDayHistory.map((entry) => {
+                      const isExpanded = expandedHistoryId === entry.id;
+                      const n = entry.total_nutrition || {};
+                      return (
+                        <div
+                          key={entry.id}
+                          className="border border-stone-200/80 rounded-xl p-2.5 bg-stone-50/70 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedHistoryId(isExpanded ? null : entry.id)}
+                              className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                            >
+                              {entry.thumbnailUrl ? (
+                                <img
+                                  src={entry.thumbnailUrl}
+                                  alt={entry.title}
+                                  className="w-11 h-11 rounded-lg object-cover border border-stone-200 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-lg bg-teal-100 text-teal-800 flex items-center justify-center text-xs font-bold shrink-0">
+                                  食事
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
+                                  <span>{formatDisplayDateTime(entry.createdAt)}</span>
+                                  {entry.categoryBadge && (
+                                    <span className="bg-white border border-stone-200 px-1.5 py-0.2 rounded">
+                                      {entry.categoryBadge}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs font-bold text-stone-800 truncate">{entry.title}</p>
+                                <p className="text-[11px] text-stone-600">
+                                  {n.energy_kcal ?? "—"}kcal / たんぱく質{n.protein_g ?? "—"}g / 塩分{n.salt_g ?? "—"}g
+                                  {n.water_ml !== undefined ? ` / 水分約${n.water_ml}mL` : ""}
+                                </p>
+                              </div>
+                              {isExpanded ? (
+                                <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteHistoryItem(entry.id)}
+                              title="この記録を削除"
+                              className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="pt-2 border-t border-stone-200/80 space-y-2 text-xs">
+                              <div className="grid grid-cols-5 gap-1 text-center text-[10px] bg-white rounded-lg p-2 border border-stone-100">
+                                <div>
+                                  <span className="text-stone-400 block">カリウム</span>
+                                  <span className="font-bold">{n.potassium_mg ?? "—"}mg</span>
+                                </div>
+                                <div>
+                                  <span className="text-stone-400 block">リン</span>
+                                  <span className="font-bold">{n.phosphorus_mg ?? "—"}mg</span>
+                                </div>
+                                <div>
+                                  <span className="text-stone-400 block">鉄</span>
+                                  <span className="font-bold">{n.iron_mg ?? "—"}mg</span>
+                                </div>
+                                <div>
+                                  <span className="text-stone-400 block">亜鉛</span>
+                                  <span className="font-bold">{n.zinc_mg ?? "—"}mg</span>
+                                </div>
+                                <div>
+                                  <span className="text-stone-400 block">水分</span>
+                                  <span className="font-bold text-sky-800">{n.water_ml ?? "—"}mL</span>
+                                </div>
+                              </div>
+                              {entry.overall_summary && (
+                                <p className="text-[11px] text-stone-700 leading-relaxed bg-white rounded-lg p-2">
+                                  {entry.overall_summary}
+                                </p>
+                              )}
+                              {entry.rawResult && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveToCalendar(entry.rawResult, targetContext)}
+                                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  この記録をGoogleカレンダーに保存
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
+            </section>
+          </>
+        )}
+
+        {/* ============================================================
+            ② 家にある食材から献立提案＆作り方表示モード
+           ============================================================ */}
+        {activeMode === "fridge" && (
+          <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5">
+                <ChefHat className="w-4 h-4 text-teal-600" />
+                家にある食材からおすすめ献立＆作り方提案
+              </h2>
+              <p className="text-xs text-stone-500">
+                冷蔵庫の中や使いたい食材を撮ると、{memberName ? `${memberName}の` : ""}体質・栄養目標に合った料理と作り方を提案します。
+              </p>
             </div>
 
-            {Array.isArray(result.evaluation?.good_points) && result.evaluation.good_points.length > 0 && (
-              <div className="space-y-1">
-                <h3 className="text-xs font-bold text-emerald-700">良い点</h3>
-                {result.evaluation.good_points.map((gp, i) => (
-                  <p key={i} className="text-xs text-stone-700 bg-emerald-50/70 rounded-xl p-2.5">
-                    <span className="font-bold">{gp.title}：</span>
-                    {gp.detail}
-                  </p>
-                ))}
+            <div>
+              <label className="block text-xs text-stone-500 mb-1">
+                リクエスト・補足（例：15分以内で作れるもの、柔らかめ、魚を使いたい）
+              </label>
+              <input
+                type="text"
+                value={fridgeNotes}
+                onChange={(e) => setFridgeNotes(e.target.value)}
+                placeholder="指定なし"
+                className="w-full rounded-lg border border-stone-200 px-3 py-1.5 text-sm"
+              />
+            </div>
+
+            <input
+              ref={fridgeCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handleFridgeFileChange}
+            />
+            <input
+              ref={fridgeAlbumInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFridgeFileChange}
+            />
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => fridgeCameraInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
+              >
+                <Camera className="w-4 h-4" />
+                食材をカメラで撮る
+              </button>
+              <button
+                type="button"
+                onClick={() => fridgeAlbumInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold py-3 rounded-xl text-sm"
+              >
+                <ImageIcon className="w-4 h-4" />
+                アルバムから選ぶ
+              </button>
+            </div>
+
+            {fridgeImageData && (
+              <div className="space-y-2">
+                <img
+                  src={fridgeImageData.previewUrl}
+                  alt="家にある食材"
+                  className="w-full max-h-60 object-cover rounded-xl border border-stone-200"
+                />
+                <button
+                  type="button"
+                  disabled={fridgeLoading}
+                  onClick={() => handleFridgeFileChange({ target: { files: [] } })}
+                  className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-sm"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {fridgeLoading ? "食材を読み取って献立を考え中..." : "おすすめ料理を提案してもらう"}
+                </button>
               </div>
             )}
 
-            {Array.isArray(result.evaluation?.caution_points) && result.evaluation.caution_points.length > 0 && (
-              <div className="space-y-1">
-                <h3 className="text-xs font-bold text-amber-800">気をつけたい点</h3>
-                {result.evaluation.caution_points.map((cp, i) => (
-                  <p key={i} className="text-xs text-stone-700 bg-amber-50/80 rounded-xl p-2.5">
-                    <span className="font-bold">【{cp.target_dish}】</span>
-                    {cp.detail}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {Array.isArray(result.evaluation?.actionable_tips) && result.evaluation.actionable_tips.length > 0 && (
-              <div className="space-y-1">
-                <h3 className="text-xs font-bold text-teal-800">おすすめのちょい工夫</h3>
-                {result.evaluation.actionable_tips.map((tip, i) => (
-                  <p key={i} className="text-xs text-stone-700 bg-teal-50/70 rounded-xl p-2.5">
-                    <span className="font-bold">{tip.action}</span>（{tip.expected_effect}）
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {result.evaluation?.warm_closing_message && (
-              <p className="text-sm text-stone-800 font-medium pt-1">
-                {result.evaluation.warm_closing_message}
+            {fridgeError && (
+              <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl p-3">
+                {fridgeError}
               </p>
             )}
 
-            <button
-              type="button"
-              onClick={() => handleSaveToCalendar(result, targetContext)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
-            >
-              <Calendar size={16} />
-              <span>食事記録カレンダーに保存</span>
-            </button>
-          </section>
-        )}
-
-        {/* スマホ内の食事履歴一覧＆1日合算表示 */}
-        <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5">
-              <History className="w-4 h-4 text-teal-600" />
-              食事履歴と1日の合算
-            </h2>
-            <select
-              value={selectedHistoryDate}
-              onChange={(e) => setSelectedHistoryDate(e.target.value)}
-              className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700"
-            >
-              {availableHistoryDates.map((dateStr) => (
-                <option key={dateStr} value={dateStr}>
-                  {dateStr === getTodayDateKey() ? `${dateStr}（今日）` : dateStr}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {filteredDayHistory.length === 0 ? (
-            <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-3 text-center">
-              この日の食事記録はまだありません。写真を解析すると自動でここに記録されます。
-            </p>
-          ) : (
-            <div className="space-y-3">
-              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-950">
-                    {selectedHistoryDate === getTodayDateKey() ? "今日" : selectedHistoryDate}の合計（{filteredDayHistory.length}食分）
-                  </span>
-                  <span className="text-[11px] font-semibold text-emerald-800">
-                    {dailyHistoryTotals.energy_kcal} / {dailyTargets.energy_kcal} kcal
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {dailyGaugeItems.map((item) => (
-                    <div key={item.key} className="bg-white/90 rounded-lg px-2.5 py-1.5 border border-emerald-100 space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-bold text-stone-700">{item.label}</span>
-                        <span className="text-stone-600">
-                          <strong className="text-stone-900">{item.value}</strong> / {item.target} {item.unit}
-                          {item.evalInfo.percent !== null ? ` (${item.evalInfo.percent}%)` : ""}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${item.evalInfo.barClass}`}
-                          style={{ width: `${item.evalInfo.barWidth}%` }}
-                        />
-                      </div>
-                    </div>
+            {/* 認識した食材タグ */}
+            {detectedIngredients.length > 0 && (
+              <div className="bg-stone-50 rounded-xl p-3 border border-stone-200/70 space-y-1.5">
+                <span className="block text-[11px] font-bold text-stone-600">認識した家にある食材</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {detectedIngredients.map((ing, idx) => (
+                    <span
+                      key={idx}
+                      className="text-xs bg-white border border-stone-200 text-stone-800 px-2.5 py-0.5 rounded-full"
+                    >
+                      {ing}
+                    </span>
                   ))}
                 </div>
               </div>
+            )}
 
-              <div className="space-y-2">
-                {filteredDayHistory.map((entry) => {
-                  const isExpanded = expandedHistoryId === entry.id;
-                  const n = entry.total_nutrition || {};
+            {/* おすすめ料理の提案カード一覧 */}
+            {suggestedRecipes.length > 0 && (
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-bold text-teal-900">
+                  おすすめ料理（タップすると作り方を表示します）
+                </h3>
+
+                {suggestedRecipes.map((recipe, idx) => {
+                  const isOpen = selectedRecipeIndex === idx;
+                  const detailData = recipeDetailsMap[idx];
+                  const est = recipe.estimated_per_serving || {};
+
                   return (
                     <div
-                      key={entry.id}
-                      className="border border-stone-200/80 rounded-xl p-2.5 bg-stone-50/70 space-y-2"
+                      key={idx}
+                      className={`rounded-2xl border transition overflow-hidden ${
+                        isOpen ? "border-teal-500 bg-teal-50/30" : "border-stone-200 bg-stone-50/70"
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedHistoryId(isExpanded ? null : entry.id)}
-                          className="flex items-center gap-2.5 text-left flex-1 min-w-0"
-                        >
-                          {entry.thumbnailUrl ? (
-                            <img
-                              src={entry.thumbnailUrl}
-                              alt={entry.title}
-                              className="w-11 h-11 rounded-lg object-cover border border-stone-200 shrink-0"
-                            />
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSuggestedRecipe(idx)}
+                        className="w-full p-3.5 text-left space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] font-bold text-teal-700 bg-teal-100/80 px-2 py-0.5 rounded-full">
+                              提案 {idx + 1} {recipe.cook_time ? `・${recipe.cook_time}` : ""}
+                            </span>
+                            <h4 className="text-sm font-bold text-stone-900 mt-1">{recipe.title}</h4>
+                          </div>
+                          {isOpen ? (
+                            <ChevronUp className="w-4 h-4 text-teal-700 shrink-0 mt-1" />
                           ) : (
-                            <div className="w-11 h-11 rounded-lg bg-teal-100 text-teal-800 flex items-center justify-center text-xs font-bold shrink-0">
-                              食事
-                            </div>
+                            <ChevronDown className="w-4 h-4 text-stone-500 shrink-0 mt-1" />
                           )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
-                              <span>{formatDisplayDateTime(entry.createdAt)}</span>
-                              {entry.categoryBadge && (
-                                <span className="bg-white border border-stone-200 px-1.5 py-0.2 rounded">
-                                  {entry.categoryBadge}
-                                </span>
+                        </div>
+
+                        {Array.isArray(recipe.used_ingredients) && recipe.used_ingredients.length > 0 && (
+                          <p className="text-[11px] text-stone-600">
+                            <span className="font-semibold">使う食材：</span>
+                            {recipe.used_ingredients.join("・")}
+                          </p>
+                        )}
+
+                        {recipe.nutrition_point && (
+                          <p className="text-xs text-teal-950 bg-white/80 rounded-lg px-2.5 py-1.5 border border-teal-100">
+                            {recipe.nutrition_point}
+                          </p>
+                        )}
+
+                        {(est.energy_kcal !== undefined || est.salt_g !== undefined) && (
+                          <div className="flex flex-wrap gap-2 text-[10px] text-stone-600 pt-0.5">
+                            {est.energy_kcal !== undefined && <span>目安 {est.energy_kcal}kcal</span>}
+                            {est.protein_g !== undefined && <span>たんぱく質 {est.protein_g}g</span>}
+                            {est.salt_g !== undefined && <span>塩分 {est.salt_g}g</span>}
+                            {est.water_ml !== undefined && category === "透析患者" && (
+                              <span className="text-sky-700 font-semibold">水分約 {est.water_ml}mL</span>
+                            )}
+                          </div>
+                        )}
+                      </button>
+
+                      {/* 選択した料理の作り方表示 */}
+                      {isOpen && (
+                        <div className="px-3.5 pb-3.5 pt-2 border-t border-teal-200/70 bg-white space-y-3 text-xs">
+                          {recipeDetailLoading && !detailData ? (
+                            <p className="text-teal-700 font-semibold py-2">
+                              管理栄養士が作り方をまとめています...
+                            </p>
+                          ) : detailData ? (
+                            <>
+                              {Array.isArray(detailData.ingredients_list) && detailData.ingredients_list.length > 0 && (
+                                <div className="space-y-1">
+                                  <p className="font-bold text-stone-800">【材料（1人分目安）】</p>
+                                  <ul className="list-disc list-inside text-stone-700 space-y-0.5">
+                                    {detailData.ingredients_list.map((ing, i) => (
+                                      <li key={i}>{ing}</li>
+                                    ))}
+                                  </ul>
+                                </div>
                               )}
-                            </div>
-                            <p className="text-xs font-bold text-stone-800 truncate">{entry.title}</p>
-                            <p className="text-[11px] text-stone-600">
-                              {n.energy_kcal ?? "—"}kcal / たんぱく質{n.protein_g ?? "—"}g / 塩分{n.salt_g ?? "—"}g
-                            </p>
-                          </div>
-                          {isExpanded ? (
-                            <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
-                          )}
-                        </button>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteHistoryItem(entry.id)}
-                          title="この記録を削除"
-                          className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                              {Array.isArray(detailData.steps) && detailData.steps.length > 0 && (
+                                <div className="space-y-1">
+                                  <p className="font-bold text-stone-800">【作り方】</p>
+                                  <ol className="list-decimal list-inside text-stone-700 space-y-1 leading-relaxed">
+                                    {detailData.steps.map((step, i) => (
+                                      <li key={i}>{step}</li>
+                                    ))}
+                                  </ol>
+                                </div>
+                              )}
 
-                      {isExpanded && (
-                        <div className="pt-2 border-t border-stone-200/80 space-y-2 text-xs">
-                          <div className="grid grid-cols-4 gap-1 text-center text-[10px] bg-white rounded-lg p-2 border border-stone-100">
-                            <div>
-                              <span className="text-stone-400 block">カリウム</span>
-                              <span className="font-bold">{n.potassium_mg ?? "—"}mg</span>
-                            </div>
-                            <div>
-                              <span className="text-stone-400 block">リン</span>
-                              <span className="font-bold">{n.phosphorus_mg ?? "—"}mg</span>
-                            </div>
-                            <div>
-                              <span className="text-stone-400 block">鉄</span>
-                              <span className="font-bold">{n.iron_mg ?? "—"}mg</span>
-                            </div>
-                            <div>
-                              <span className="text-stone-400 block">亜鉛</span>
-                              <span className="font-bold">{n.zinc_mg ?? "—"}mg</span>
-                            </div>
-                          </div>
-                          {entry.overall_summary && (
-                            <p className="text-[11px] text-stone-700 leading-relaxed bg-white rounded-lg p-2">
-                              {entry.overall_summary}
-                            </p>
-                          )}
-                          {entry.rawResult && (
-                            <button
-                              type="button"
-                              onClick={() => handleSaveToCalendar(entry.rawResult, targetContext)}
-                              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
-                            >
-                              <Calendar className="w-3.5 h-3.5" />
-                              この記録をGoogleカレンダーに保存
-                            </button>
-                          )}
+                              {detailData.dietitian_tips && (
+                                <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl p-2.5 text-amber-950 leading-relaxed">
+                                  <span className="font-bold">管理栄養士の調理ポイント：</span>
+                                  {detailData.dietitian_tips}
+                                </div>
+                              )}
+                            </>
+                          ) : null}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </section>
+            )}
+          </section>
+        )}
 
         {/* 旬のおすすめ食材＆ゆっくり運動 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
@@ -2053,7 +2695,7 @@ export default function App() {
             </div>
             {(category === "透析患者" || category === "保存期CKD") && (
               <p className="text-[11px] text-stone-500 mt-1.5">
-                ※カリウム・リン・鉄・亜鉛の必要量は病態や検査値によって変わります。主治医・管理栄養士の指示を優先してください。
+                ※カリウム・リン・水分・鉄・亜鉛の必要量は病態や検査値によって変わります。主治医・管理栄養士の指示を優先してください。
               </p>
             )}
           </div>
