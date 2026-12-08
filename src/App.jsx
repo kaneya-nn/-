@@ -25,23 +25,33 @@ const SLOW_EXERCISES = [
   "椅子に座ったまま、両手を組んで前に伸ばし、背中を丸める・伸ばす動きをゆっくり5回行いましょう。",
 ];
 
+const AGE_GROUPS = [
+  { id: "under65", label: "65歳未満" },
+  { id: "65to74", label: "65〜74歳" },
+  { id: "75plus", label: "75歳以上" },
+];
+
+const CKD_STAGES = [
+  { id: "G1-G2", label: "G1〜G2" },
+  { id: "G3a", label: "G3a" },
+  { id: "G3b", label: "G3b" },
+  { id: "G4", label: "G4" },
+  { id: "G5", label: "G5" },
+];
+
 // 日本人の食事摂取基準：推定エネルギー必要量（kcal/日）
 // [性別][年齢区分] = [活動レベルI（低い）, II（ふつう）, III（高い）]
-// ※75歳以上は活動レベルIIIの設定がないため、IIの値を用いる
+// 65歳未満は各年齢区分（18-29/30-49/50-64）の代表値。75歳以上はIIIの設定がないためIIの値を用いる
 const EER_TABLE = {
   male: {
-    "18-29": [2300, 2650, 3050],
-    "30-49": [2300, 2700, 3050],
-    "50-64": [2200, 2600, 2950],
-    "65-74": [2050, 2400, 2750],
-    "75+": [1800, 2100, 2100],
+    under65: [2250, 2650, 3000],
+    "65to74": [2050, 2400, 2750],
+    "75plus": [1800, 2100, 2100],
   },
   female: {
-    "18-29": [1700, 2000, 2300],
-    "30-49": [1750, 2050, 2350],
-    "50-64": [1650, 1950, 2250],
-    "65-74": [1550, 1850, 2100],
-    "75+": [1400, 1650, 1650],
+    under65: [1700, 2000, 2300],
+    "65to74": [1550, 1850, 2100],
+    "75plus": [1400, 1650, 1650],
   },
 };
 
@@ -72,7 +82,7 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
-// Googleカレンダーの予定作成URLを作る（分析結果＋目標目安を食事記録として保存）
+// Googleカレンダーの予定作成URLを作る
 const buildGoogleCalendarUrl = (result, targetContext = null) => {
   const formatCalendarDate = (date) => {
     return date.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
@@ -96,64 +106,57 @@ const buildGoogleCalendarUrl = (result, targetContext = null) => {
   if (t.salt_g !== undefined) detailLines.push(`・食塩相当量：${t.salt_g} g`);
   if (t.potassium_mg !== undefined) detailLines.push(`・カリウム：${t.potassium_mg} mg`);
   if (t.phosphorus_mg !== undefined) detailLines.push(`・リン：${t.phosphorus_mg} mg`);
+  if (t.iron_mg !== undefined) detailLines.push(`・鉄：${t.iron_mg} mg`);
+  if (t.zinc_mg !== undefined) detailLines.push(`・亜鉛：${t.zinc_mg} mg`);
 
   if (dishes.length > 0) {
     detailLines.push("");
     detailLines.push("【料理ごと】");
     dishes.forEach((d) => {
+      const extraTrace = [
+        d.nutrition?.iron_mg !== undefined ? `鉄${d.nutrition.iron_mg}mg` : null,
+        d.nutrition?.zinc_mg !== undefined ? `亜鉛${d.nutrition.zinc_mg}mg` : null,
+      ]
+        .filter(Boolean)
+        .join(" / ");
       detailLines.push(
-        `・${d.name}（${d.estimated_amount_g}g）：${d.nutrition?.energy_kcal}kcal / 塩分${d.nutrition?.salt_g}g`
+        `・${d.name}（${d.estimated_amount_g}g）：${d.nutrition?.energy_kcal}kcal / 塩分${d.nutrition?.salt_g}g${extraTrace ? ` / ${extraTrace}` : ""}`
       );
     });
   }
 
   if (targetContext) {
     detailLines.push("");
-    detailLines.push("【体格・目標カロリー目安】");
+    detailLines.push("【体格・栄養指標目安】");
+    const stageStr = targetContext.category === "保存期CKD" ? `（ステージ ${targetContext.ckdStage}）` : "";
     detailLines.push(
-      `・区分：${targetContext.category} ／ 性別：${targetContext.genderLabel}`
+      `・区分：${targetContext.category}${stageStr} ／ ${targetContext.ageGroupLabel} ／ ${targetContext.genderLabel}`
     );
     detailLines.push(
       `・標準体重（BMI22）：${targetContext.standardWeight} kg ／ 基準体重：${targetContext.activeWeight} kg`
     );
     if (targetContext.dailyTargetKcalMin !== null && targetContext.dailyTargetKcalMin !== undefined) {
       detailLines.push(
-        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcalMin}〜${targetContext.dailyTargetKcalMax} kcal（1食あたり約 ${targetContext.mealTargetKcalMin}〜${targetContext.mealTargetKcalMax} kcal）`
+        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcalMin}〜${targetContext.dailyTargetKcalMax} kcal（活動レベル「${targetContext.activityLabel}」では約 ${targetContext.dailyTargetKcal} kcal・1食あたり約 ${targetContext.mealTargetKcal} kcal）`
       );
+    } else if (targetContext.dailyTargetKcal) {
       detailLines.push(
-        `・活動レベル「${targetContext.activityLabel}」での目安：1日約 ${targetContext.dailyTargetKcalPoint} kcal（1食あたり約 ${targetContext.mealTargetKcalPoint} kcal）`
+        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcal} kcal（推定エネルギー必要量・活動レベル「${targetContext.activityLabel}」／1食あたり約 ${targetContext.mealTargetKcal} kcal）`
       );
-      if (t.energy_kcal !== undefined) {
-        const e = Number(t.energy_kcal);
-        let compareText;
-        if (e > targetContext.mealTargetKcalMax) {
-          compareText = `1食目安の上限より +${Math.round(e - targetContext.mealTargetKcalMax)} kcal`;
-        } else if (e < targetContext.mealTargetKcalMin) {
-          compareText = `1食目安の下限より ${Math.round(e - targetContext.mealTargetKcalMin)} kcal`;
-        } else {
-          compareText = "1食目安の範囲内";
-        }
-        detailLines.push(`・今回の目安比較：${compareText}`);
-      }
     }
-    if (
-      (targetContext.dailyTargetKcalMin === null ||
-        targetContext.dailyTargetKcalMin === undefined) &&
-      targetContext.dailyTargetKcalPoint
-    ) {
-      detailLines.push(
-        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcalPoint} kcal（推定エネルギー必要量・活動レベル「${targetContext.activityLabel}」／1食あたり約 ${targetContext.mealTargetKcalPoint} kcal）`
-      );
-      if (t.energy_kcal !== undefined) {
-        const diffKcal = Math.round(Number(t.energy_kcal) - targetContext.mealTargetKcalPoint);
-        const diffText =
-          diffKcal > 0
-            ? `1食目安より +${diffKcal} kcal`
-            : diffKcal < 0
-              ? `1食目安より ${diffKcal} kcal`
-              : "1食目安通り";
-        detailLines.push(`・今回の目安比較：${diffText}`);
-      }
+    if (targetContext.proteinRangeText) {
+      detailLines.push(`・たんぱく質目安：${targetContext.proteinRangeText}`);
+    }
+    if (targetContext.saltAndMineralText) {
+      detailLines.push(`・食塩・リン・カリウム目安：${targetContext.saltAndMineralText}`);
+    }
+    if (targetContext.traceMineralText) {
+      detailLines.push(`・鉄・亜鉛の目安：${targetContext.traceMineralText}`);
+    }
+    if (t.energy_kcal !== undefined && targetContext.mealTargetKcal) {
+      const diffKcal = Math.round(Number(t.energy_kcal) - targetContext.mealTargetKcal);
+      const diffText = diffKcal > 0 ? `1食目安より +${diffKcal} kcal` : `1食目安より ${diffKcal} kcal`;
+      detailLines.push(`・今回のエネルギー比較：${diffText}`);
     }
   }
 
@@ -182,9 +185,10 @@ export default function App() {
   const albumInputRef = useRef(null);
 
   const [category, setCategory] = useState("一般");
-  const [gender, setGender] = useState("male"); // "male" | "female" | "unspecified"
+  const [ckdStage, setCkdStage] = useState("G3b");
+  const [ageGroup, setAgeGroup] = useState("under65");
+  const [gender, setGender] = useState("male");
   const [activity, setActivity] = useState("normal"); // "low" | "normal" | "high"
-  const [ageBand, setAgeBand] = useState("30-49"); // 一般の推定エネルギー必要量用
   const [detail, setDetail] = useState("");
   const [heightCm, setHeightCm] = useState("165");
   const [weightKg, setWeightKg] = useState("");
@@ -201,9 +205,10 @@ export default function App() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       if (saved.category) setCategory(saved.category);
+      if (saved.ckdStage) setCkdStage(saved.ckdStage);
+      if (saved.ageGroup) setAgeGroup(saved.ageGroup);
       if (saved.gender) setGender(saved.gender);
       if (saved.activity) setActivity(saved.activity);
-      if (saved.ageBand) setAgeBand(saved.ageBand);
       if (saved.detail) setDetail(saved.detail);
       if (saved.heightCm) setHeightCm(saved.heightCm);
       if (saved.weightKg) setWeightKg(saved.weightKg);
@@ -217,12 +222,12 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ category, gender, activity, ageBand, detail, heightCm, weightKg, month })
+        JSON.stringify({ category, ckdStage, ageGroup, gender, activity, detail, heightCm, weightKg, month })
       );
     } catch {
       // ignore storage errors
     }
-  }, [category, gender, activity, ageBand, detail, heightCm, weightKg, month]);
+  }, [category, ckdStage, ageGroup, gender, activity, detail, heightCm, weightKg, month]);
 
   const genderLabel = useMemo(() => {
     if (gender === "male") return "男性";
@@ -230,11 +235,18 @@ export default function App() {
     return "指定なし";
   }, [gender]);
 
+  const ageGroupLabel = useMemo(() => {
+    return AGE_GROUPS.find((a) => a.id === ageGroup)?.label || "65歳未満";
+  }, [ageGroup]);
+
   const activityLabel = useMemo(() => {
     if (activity === "low") return "低い";
     if (activity === "high") return "高い";
     return "ふつう";
   }, [activity]);
+
+  const isElderly = ageGroup === "65to74" || ageGroup === "75plus";
+  const isLateElderly = ageGroup === "75plus";
 
   const bodyMetrics = useMemo(() => {
     const h = parseFloat(heightCm);
@@ -247,42 +259,38 @@ export default function App() {
     let bmiLabel = "未算出";
     if (bmi !== null) {
       const num = parseFloat(bmi);
-      if (num < 18.5) bmiLabel = "低体重（やせ）";
-      else if (num < 25) bmiLabel = "普通体重";
-      else bmiLabel = "肥満";
+      const lowThreshold = isElderly ? 20.0 : 18.5;
+      if (num < lowThreshold) bmiLabel = isElderly ? "低栄養注意（やせ）" : "低体重（やせ）";
+      else if (num < 25) bmiLabel = "目標範囲内";
+      else bmiLabel = "肥満傾向";
     }
 
-    // 1日の目標カロリー目安（kcal）：各基準の係数範囲で算出（性別では分けない）
+    // 1日の目標カロリー目安（kcal）
     // 透析患者：30〜35 kcal/kg標準体重（日本透析医学会「慢性透析患者の食事療法基準」2014）
     // 保存期CKD：25〜35 kcal/kg標準体重（日本腎臓学会「慢性腎臓病に対する食事療法基準」2026）
-    // 一般：係数方式の基準がないため、数値目標は出さない
+    // → 基準の範囲の中で、活動レベルにより目安（dailyTargetKcal）を選ぶ
+    // 一般：推定エネルギー必要量（性別×年齢区分×活動レベル）。性別「指定なし」では数値を出さない
     let kcalPerKgRange = null;
-    if (category === "透析患者") {
-      kcalPerKgRange = [30, 35];
-    } else if (category === "保存期CKD") {
-      kcalPerKgRange = [25, 35];
-    }
+    if (category === "透析患者") kcalPerKgRange = [30, 35];
+    else if (category === "保存期CKD") kcalPerKgRange = [25, 35];
 
     const dailyTargetKcalMin = kcalPerKgRange ? Math.round(activeWeight * kcalPerKgRange[0]) : null;
     const dailyTargetKcalMax = kcalPerKgRange ? Math.round(activeWeight * kcalPerKgRange[1]) : null;
     const mealTargetKcalMin = kcalPerKgRange ? Math.round(dailyTargetKcalMin / 3) : null;
     const mealTargetKcalMax = kcalPerKgRange ? Math.round(dailyTargetKcalMax / 3) : null;
 
-    // 活動レベルに応じた目安（点）：透析・保存期は基準の範囲の中で活動量により選ぶ
-    // 透析：低い30／ふつう32.5／高い35、保存期：低い25／ふつう30／高い35（kcal/kg標準体重）
-    // 一般：推定エネルギー必要量（性別×年齢×活動レベル）を使用（性別「指定なし」では出さない）
-    let dailyTargetKcalPoint = null;
+    let dailyTargetKcal = null;
     if (category === "透析患者") {
       const perKg = activity === "low" ? 30 : activity === "high" ? 35 : 32.5;
-      dailyTargetKcalPoint = Math.round(activeWeight * perKg);
+      dailyTargetKcal = Math.round(activeWeight * perKg);
     } else if (category === "保存期CKD") {
       const perKg = activity === "low" ? 25 : activity === "high" ? 35 : 30;
-      dailyTargetKcalPoint = Math.round(activeWeight * perKg);
+      dailyTargetKcal = Math.round(activeWeight * perKg);
     } else if (gender === "male" || gender === "female") {
       const idx = activity === "low" ? 0 : activity === "high" ? 2 : 1;
-      dailyTargetKcalPoint = EER_TABLE[gender][ageBand][idx];
+      dailyTargetKcal = EER_TABLE[gender][ageGroup][idx];
     }
-    const mealTargetKcalPoint = dailyTargetKcalPoint ? Math.round(dailyTargetKcalPoint / 3) : null;
+    const mealTargetKcal = dailyTargetKcal ? Math.round(dailyTargetKcal / 3) : null;
 
     return {
       standardWeight,
@@ -290,70 +298,171 @@ export default function App() {
       isDefaultWeight: !(!Number.isNaN(w) && w > 20),
       bmi,
       bmiLabel,
+      dailyTargetKcal,
+      mealTargetKcal,
       dailyTargetKcalMin,
       dailyTargetKcalMax,
       mealTargetKcalMin,
       mealTargetKcalMax,
-      dailyTargetKcalPoint,
-      mealTargetKcalPoint,
     };
-  }, [heightCm, weightKg, category, gender, activity, ageBand]);
+  }, [heightCm, weightKg, category, gender, ageGroup, activity, isElderly, isLateElderly]);
 
-  const mealTargetSummary = useMemo(() => {
-    const w = bodyMetrics.activeWeight;
+  // 全パターン共通の鉄・亜鉛目安（日本人の食事摂取基準2025年版などを踏まえた目安）
+  const traceMineralText = useMemo(() => {
+    const ironDaily = gender === "female" ? "約6.5〜10.5mg/日（1食 約2.2〜3.5mg目安）" : "約7.0〜7.5mg/日（1食 約2.3〜2.5mg目安）";
+    const zincDaily = gender === "female" ? "約7.0〜8.0mg/日（1食 約2.3〜2.7mg目安）" : "約9.0〜9.5mg/日（1食 約3.0〜3.2mg目安）";
     if (category === "透析患者") {
-      return `1日目安 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${bodyMetrics.dailyTargetKcalPoint}kcal）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal / たんぱく質 ${((w * 0.9) / 3).toFixed(1)}〜${((w * 1.2) / 3).toFixed(1)}g / 食塩 2.0g未満`;
+      return `鉄 ${ironDaily}・亜鉛 ${zincDaily}（※貧血治療・ ESA/鉄剤・亜鉛製剤や採血値に合わせて個別調整）`;
     }
     if (category === "保存期CKD") {
-      return `1日目安 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${bodyMetrics.dailyTargetKcalPoint}kcal）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal / 食塩 2.0g未満`;
+      return `鉄 ${ironDaily}・亜鉛 ${zincDaily}（※腎性貧血・味覚低下・検査値に応じて個別調整）`;
     }
-    if (bodyMetrics.dailyTargetKcalPoint) {
-      return `1日目安 約${bodyMetrics.dailyTargetKcalPoint}kcal（推定エネルギー必要量・活動レベル${activityLabel}）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal（主食・主菜・副菜バランス）／ 食塩 約2.0〜2.5g以下`;
+    return `鉄 ${ironDaily}・亜鉛 ${zincDaily}`;
+  }, [category, gender]);
+
+  // 区分・ステージ・年齢別の詳細な栄養指標
+  const nutritionGuideline = useMemo(() => {
+    const w = bodyMetrics.activeWeight;
+    const dailyKcal = bodyMetrics.dailyTargetKcal;
+    const mealKcal = bodyMetrics.mealTargetKcal;
+
+    if (category === "透析患者") {
+      const dailyProtMin = (w * 0.9).toFixed(1);
+      const dailyProtMax = (w * 1.2).toFixed(1);
+      const mealProtMin = ((w * 0.9) / 3).toFixed(1);
+      const mealProtMax = ((w * 1.2) / 3).toFixed(1);
+
+      // 透析ガイドライン基準：カリウム 2,000mg/日以下、リン たんぱく質(g)×15mg以下
+      const maxProtForP = parseFloat(dailyProtMax);
+      const dailyPMax = Math.round(maxProtForP * 15);
+      const mealPMax = Math.round(dailyPMax / 3);
+      const mealKMax = Math.round(2000 / 3);
+
+      return {
+        badge: `透析患者・${ageGroupLabel}`,
+        energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
+        proteinText: `1日 ${dailyProtMin}〜${dailyProtMax}g（1食 ${mealProtMin}〜${mealProtMax}g）`,
+        saltAndMineralText: `食塩 6g/日未満（1食 2.0g未満）／ カリウム 2,000mg/日以下（1食 約${mealKMax}mg以下目安）／ リン たんぱく質×15mg以下（上限目安 約${dailyPMax}mg/日・1食 約${mealPMax}mg以下）／ 水分は体重増加に合わせて調整`,
+        traceMineralText,
+        clinicalNote: isElderly
+          ? "高齢の透析患者さんではPEW・フレイル予防のためエネルギーとたんぱく質を確保しつつ、リン（P×15mg以下）やカリウム（2,000mg以下）、食塩（6g未満）を採血値に合わせて調整しましょう。"
+          : "透析ガイドラインに基づき、エネルギー・たんぱく質を確保しつつ、カリウム（2,000mg/日以下）・リン（たんぱく質×15mg/日以下）・食塩（6g/日未満）の蓄積を防ぎましょう。",
+      };
     }
-    return `1食目安：主食・主菜・副菜のバランス（野菜120g目安）／食塩 約2.0〜2.5 g以下`;
-  }, [category, bodyMetrics, activityLabel]);
+
+    if (category === "保存期CKD") {
+      if (ckdStage === "G1-G2") {
+        return {
+          badge: `保存期CKD ${ckdStage}・${ageGroupLabel}`,
+          energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
+          proteinText: "過剰摂取を控える（目安 0.8〜1.0g/kg/日・厳格な制限は不要）",
+          saltAndMineralText: "食塩 6g/日未満（1食 約2.0g以下目安）／ K・Pは検査値が高めなら個別調整",
+          traceMineralText,
+          clinicalNote:
+            "2026年版基準に基づき、G1〜G2では厳しいたんぱく質制限よりも減塩と適正エネルギー維持、生活習慣の整えを重視します。",
+        };
+      }
+
+      if (ckdStage === "G3a") {
+        return {
+          badge: `保存期CKD ${ckdStage}・${ageGroupLabel}`,
+          energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
+          proteinText: `1日 ${(w * 0.8).toFixed(1)}〜${(w * 1.0).toFixed(1)}g（1食 ${(w * 0.8 / 3).toFixed(1)}〜${(w * 1.0 / 3).toFixed(1)}g目安）`,
+          saltAndMineralText: "食塩 6g/日未満（1食 約2.0g以下）／ K・Pは血清値に応じて個別調整",
+          traceMineralText,
+          clinicalNote: isElderly
+            ? "65歳以上ではフレイル・サルコペニア予防を優先し、一律の厳格制限よりも食事量とエネルギーの確保を重視します。"
+            : "たんぱく質の摂りすぎを避けつつ、エネルギー不足にならないよう主食や良質な脂質もバランスよく確保しましょう。",
+        };
+      }
+
+      const minFactor = isLateElderly ? 0.75 : isElderly ? 0.7 : 0.6;
+      const maxFactor = isLateElderly ? 0.9 : isElderly ? 0.85 : 0.8;
+      const dailyProtMin = (w * minFactor).toFixed(1);
+      const dailyProtMax = (w * maxFactor).toFixed(1);
+      const mealProtMin = ((w * minFactor) / 3).toFixed(1);
+      const mealProtMax = ((w * maxFactor) / 3).toFixed(1);
+
+      const potassiumNote =
+        ckdStage === "G4" || ckdStage === "G5"
+          ? "カリウム（目安1,500mg/日以下）・リンは血清値や主治医指示で個別調整"
+          : "カリウム・リンは血清値が基準内の場合は過度な制限を避け個別判断（制限時はカリウム目安2,000mg/日以下）";
+
+      return {
+        badge: `保存期CKD ${ckdStage}・${ageGroupLabel}`,
+        energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal・エネルギー確保重視）`,
+        proteinText: `1日 ${dailyProtMin}〜${dailyProtMax}g（1食 ${mealProtMin}〜${mealProtMax}g目安※医師指示優先）`,
+        saltAndMineralText: `食塩 6g/日未満（1食 約2.0g以下）／ ${potassiumNote}`,
+        traceMineralText,
+        clinicalNote: isElderly
+          ? `${ageGroupLabel}の${ckdStage}では、過度なたんぱく質・カリウム制限による低栄養や筋力低下を防ぐため、緩やかな個別調整と十分なエネルギー摂取（25〜35kcal/kg）が重視されます。`
+          : `2026年版基準を踏まえ、${ckdStage}ではたんぱく質調整と同時にエネルギー確保（25〜35kcal/kg）を徹底し、定期的な検査値と栄養評価で見直します。`,
+      };
+    }
+
+    return {
+      badge: `一般・${ageGroupLabel}`,
+      energyText: dailyKcal
+        ? `1日 約${dailyKcal}kcal（推定エネルギー必要量・活動レベル${activityLabel}／1食 約${mealKcal}kcal）`
+        : "主食・主菜・副菜のバランス（野菜120g目安）を心がけてください",
+      proteinText: isElderly
+        ? `1日 ${(w * 1.0).toFixed(1)}〜${(w * 1.2).toFixed(1)}g（フレイル予防のためしっかり確保）`
+        : `1日 ${(w * 0.9).toFixed(1)}〜${(w * 1.1).toFixed(1)}g（主食・主菜・副菜バランス）`,
+      saltAndMineralText:
+        gender === "female"
+          ? "食塩 6.5g/日未満（1食 約2.0〜2.2g以下目安）／ K・Pはバランス食で自然摂取"
+          : "食塩 7.5g/日未満（1食 約2.5g以下目安）／ K・Pはバランス食で自然摂取",
+      traceMineralText,
+      clinicalNote: isElderly
+        ? "65歳以上では「メタボ予防」から「フレイル・低栄養予防」へ切り替え、たんぱく質とエネルギーをしっかり摂ることが大切です。"
+        : "主食・主菜・副菜をそろえ、野菜や海藻・きのこ類も取り入れて塩分控えめのバランスを意識しましょう。",
+    };
+  }, [category, ckdStage, ageGroupLabel, gender, bodyMetrics, isElderly, isLateElderly, traceMineralText, activityLabel]);
 
   const targetContext = useMemo(
     () => ({
       category,
+      ckdStage,
+      ageGroup,
+      ageGroupLabel,
       gender,
       genderLabel,
       standardWeight: bodyMetrics.standardWeight,
       activeWeight: bodyMetrics.activeWeight,
+      dailyTargetKcal: bodyMetrics.dailyTargetKcal,
+      mealTargetKcal: bodyMetrics.mealTargetKcal,
       dailyTargetKcalMin: bodyMetrics.dailyTargetKcalMin,
       dailyTargetKcalMax: bodyMetrics.dailyTargetKcalMax,
       mealTargetKcalMin: bodyMetrics.mealTargetKcalMin,
       mealTargetKcalMax: bodyMetrics.mealTargetKcalMax,
-      dailyTargetKcalPoint: bodyMetrics.dailyTargetKcalPoint,
-      mealTargetKcalPoint: bodyMetrics.mealTargetKcalPoint,
       activityLabel,
+      proteinRangeText: nutritionGuideline.proteinText,
+      saltAndMineralText: nutritionGuideline.saltAndMineralText,
+      traceMineralText: nutritionGuideline.traceMineralText,
     }),
-    [category, gender, genderLabel, activityLabel, bodyMetrics]
+    [category, ckdStage, ageGroup, ageGroupLabel, gender, genderLabel, activityLabel, bodyMetrics, nutritionGuideline]
   );
 
-  // 分析結果のエネルギーと、活動レベルに応じた1食目安を比較したコメント生成
   const calorieGuidanceComment = useMemo(() => {
     const mealEnergy = Number(result?.total_nutrition?.energy_kcal);
     if (!result || Number.isNaN(mealEnergy) || mealEnergy <= 0) return "";
-    if (bodyMetrics.mealTargetKcalPoint === null) return "";
+    if (bodyMetrics.mealTargetKcal === null) return "";
 
-    const point = bodyMetrics.mealTargetKcalPoint;
-    let baseInfo;
-    if (bodyMetrics.mealTargetKcalMin !== null) {
-      baseInfo = `標準体重${bodyMetrics.standardWeight}kg基準の1日目標は約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal、活動レベル「${activityLabel}」での1食目安は約${point}kcalです。`;
-    } else {
-      baseInfo = `推定エネルギー必要量（${genderLabel}・${ageBand}歳・活動レベル「${activityLabel}」）の1日目安は約${bodyMetrics.dailyTargetKcalPoint}kcal、1食あたり約${point}kcalです。`;
-    }
+    const diff = Math.round(mealEnergy - bodyMetrics.mealTargetKcal);
+    const stagePart = category === "保存期CKD" ? `（${ckdStage}）` : "";
+    const baseInfo =
+      bodyMetrics.dailyTargetKcalMin !== null
+        ? `${category}${stagePart}・${ageGroupLabel}・${genderLabel}（基準体重${bodyMetrics.activeWeight}kg）の1日目安は約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal、活動レベル「${activityLabel}」での1食目安は約${bodyMetrics.mealTargetKcal}kcalです。`
+        : `一般・${ageGroupLabel}・${genderLabel}の推定エネルギー必要量は1日約${bodyMetrics.dailyTargetKcal}kcal（活動レベル「${activityLabel}」）、1食あたり約${bodyMetrics.mealTargetKcal}kcalです。`;
 
-    const diff = Math.round(mealEnergy - point);
     if (Math.abs(diff) <= 100) {
-      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食の目安にほぼ収まっています。ほかの食事でもこのペースを意識すると続けやすいです。`;
+      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安にほぼ沿っています。${nutritionGuideline.clinicalNote}`;
     }
     if (diff > 100) {
-      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${diff}kcal多めです。次の食事や間食で主食・油・甘いものを控えめに調整してみてください。`;
+      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${diff}kcal多めです。次の食事や間食、検査値に合わせて無理なく調整しましょう。`;
     }
-    return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${Math.abs(diff)}kcal控えめです。エネルギー不足にならないよう、必要な栄養や次の食事の量もあわせて確認しましょう。`;
-  }, [result, bodyMetrics, activityLabel, genderLabel, ageBand]);
+    return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${Math.abs(diff)}kcal控えめです。エネルギー不足による低栄養・体力低下にならないよう必要量を意識しましょう。`;
+  }, [result, bodyMetrics, category, ckdStage, ageGroupLabel, genderLabel, activityLabel, nutritionGuideline]);
 
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
@@ -369,6 +478,10 @@ export default function App() {
 
       setLoading(true);
       const combinedNotes = overrideNotes !== null ? `${notes} / 補足回答: ${overrideNotes}` : notes;
+      const stageDetail =
+        category === "保存期CKD"
+          ? `CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / ${detail}`
+          : `年齢区分:${ageGroupLabel} / ${detail}`;
 
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -377,22 +490,21 @@ export default function App() {
           imageBase64: currentImg.base64,
           mimeType: currentImg.mimeType,
           category,
+          ckdStage: category === "保存期CKD" ? ckdStage : null,
+          ageGroup: ageGroupLabel,
           gender: genderLabel,
-          activity: activityLabel,
-          ageBand,
-          detail,
+          detail: stageDetail,
           heightCm,
           weightKg: bodyMetrics.activeWeight,
           standardWeightKg: bodyMetrics.standardWeight,
+          dailyTargetKcal: bodyMetrics.dailyTargetKcal,
+          mealTargetKcal: bodyMetrics.mealTargetKcal,
           dailyTargetKcalMin: bodyMetrics.dailyTargetKcalMin,
           dailyTargetKcalMax: bodyMetrics.dailyTargetKcalMax,
-          mealTargetKcalMin: bodyMetrics.mealTargetKcalMin,
-          mealTargetKcalMax: bodyMetrics.mealTargetKcalMax,
-          dailyTargetKcalPoint: bodyMetrics.dailyTargetKcalPoint,
-          mealTargetKcalPoint: bodyMetrics.mealTargetKcalPoint,
+          activity: activityLabel,
           month,
           notes: combinedNotes,
-          targetPerMeal: mealTargetSummary,
+          targetPerMeal: `${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.traceMineralText}`,
         }),
       });
 
@@ -434,10 +546,11 @@ export default function App() {
       </header>
 
       <main className="max-w-xl mx-auto px-4 pt-4 space-y-4">
-        {/* 区分・体格設定 */}
+        {/* 区分・ステージ・年齢・体格設定 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
           <h2 className="text-sm font-bold text-stone-700">ご利用者の設定</h2>
 
+          {/* 区分選択 */}
           <div className="grid grid-cols-3 gap-2">
             {["透析患者", "保存期CKD", "一般"].map((item) => (
               <button
@@ -455,6 +568,54 @@ export default function App() {
             ))}
           </div>
 
+          {/* 保存期CKDのステージ選択 */}
+          {category === "保存期CKD" && (
+            <div className="bg-stone-50 rounded-xl p-2.5 border border-stone-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-stone-600">CKDステージ（GFR区分）</span>
+                <span className="text-[10px] text-teal-700 font-medium">2026年食事療法基準対応</span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {CKD_STAGES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setCkdStage(st.id)}
+                    className={`py-1.5 rounded-lg text-xs font-bold border transition ${
+                      ckdStage === st.id
+                        ? "bg-teal-600 text-white border-teal-600"
+                        : "bg-white text-stone-700 border-stone-200"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 年齢区分選択 */}
+          <div>
+            <span className="block text-[11px] text-stone-500 mb-1">年齢区分（フレイル・低栄養予防の考慮）</span>
+            <div className="grid grid-cols-3 gap-2">
+              {AGE_GROUPS.map((ag) => (
+                <button
+                  key={ag.id}
+                  type="button"
+                  onClick={() => setAgeGroup(ag.id)}
+                  className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
+                    ageGroup === ag.id
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-stone-50 text-stone-700 border-stone-200"
+                  }`}
+                >
+                  {ag.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 性別・身長・体重・BMI */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div>
               <label className="block text-stone-500 mb-1">性別</label>
@@ -480,22 +641,6 @@ export default function App() {
                 <option value="high">高い（よく動く）</option>
               </select>
             </div>
-            {category === "一般" && (
-              <div>
-                <label className="block text-stone-500 mb-1">年齢</label>
-                <select
-                  value={ageBand}
-                  onChange={(e) => setAgeBand(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5"
-                >
-                  <option value="18-29">18〜29歳</option>
-                  <option value="30-49">30〜49歳</option>
-                  <option value="50-64">50〜64歳</option>
-                  <option value="65-74">65〜74歳</option>
-                  <option value="75+">75歳以上</option>
-                </select>
-              </div>
-            )}
             <div>
               <label className="block text-stone-500 mb-1">身長 (cm)</label>
               <input
@@ -526,7 +671,7 @@ export default function App() {
 
           <div>
             <label className="block text-xs text-stone-500 mb-1">
-              ステージ・運動習慣・補足（例：CKD G3b、筋トレ週3、ご飯半分、外食）
+              検査値・運動習慣・補足（例：P高め、K高め、貧血ぎみ、散歩毎日30分）
             </label>
             <input
               type="text"
@@ -548,9 +693,26 @@ export default function App() {
             />
           </div>
 
-          <p className="text-[11px] bg-teal-50 text-teal-900 rounded-xl px-3 py-2">
-            {genderLabel}・基準体重 {bodyMetrics.activeWeight}kg{bodyMetrics.isDefaultWeight ? "（標準体重目安）" : ""}で算出：{mealTargetSummary}
-          </p>
+          {/* 栄養指標サマリーカード */}
+          <div className="bg-teal-50/90 border border-teal-200/80 rounded-xl p-3 space-y-1.5 text-xs text-teal-950">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-teal-900">
+                栄養指標の目安（{nutritionGuideline.badge}）
+              </span>
+              <span className="text-[11px] text-teal-700">
+                基準体重 {bodyMetrics.activeWeight}kg{bodyMetrics.isDefaultWeight ? "（標準）" : ""}
+              </span>
+            </div>
+            <ul className="space-y-1 text-[11px] leading-relaxed">
+              <li>・<span className="font-semibold">エネルギー：</span>{nutritionGuideline.energyText}</li>
+              <li>・<span className="font-semibold">たんぱく質：</span>{nutritionGuideline.proteinText}</li>
+              <li>・<span className="font-semibold">食塩・リン・カリウム：</span>{nutritionGuideline.saltAndMineralText}</li>
+              <li>・<span className="font-semibold">鉄・亜鉛：</span>{nutritionGuideline.traceMineralText}</li>
+            </ul>
+            <p className="text-[11px] text-teal-900/90 bg-white/75 rounded-lg px-2.5 py-1.5 leading-relaxed">
+              {nutritionGuideline.clinicalNote}
+            </p>
+          </div>
         </section>
 
         {/* カメラ撮影・写真選択 */}
@@ -649,37 +811,47 @@ export default function App() {
               <p className="text-sm text-stone-800 leading-relaxed">{result.evaluation?.overall_summary}</p>
               {calorieGuidanceComment && (
                 <p className="text-xs text-teal-950 bg-white/80 rounded-lg p-2.5 leading-relaxed border border-teal-100">
-                  <span className="font-bold">目標カロリー目安コメント：</span>
+                  <span className="font-bold">個別栄養指標コメント：</span>
                   {calorieGuidanceComment}
                 </p>
               )}
             </div>
 
             {result.total_nutrition && (
-              <div className="grid grid-cols-5 gap-1.5 text-center text-xs">
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 text-center text-xs">
                 <div className="bg-stone-50 rounded-xl p-2">
                   <div className="text-[10px] text-stone-500">エネルギー</div>
-                  <div className="font-bold">{result.total_nutrition.energy_kcal}</div>
+                  <div className="font-bold">{result.total_nutrition.energy_kcal ?? "—"}</div>
                   <div className="text-[10px]">kcal</div>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-2">
                   <div className="text-[10px] text-stone-500">たんぱく質</div>
-                  <div className="font-bold">{result.total_nutrition.protein_g}</div>
+                  <div className="font-bold">{result.total_nutrition.protein_g ?? "—"}</div>
                   <div className="text-[10px]">g</div>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-2">
                   <div className="text-[10px] text-stone-500">食塩</div>
-                  <div className="font-bold">{result.total_nutrition.salt_g}</div>
+                  <div className="font-bold">{result.total_nutrition.salt_g ?? "—"}</div>
                   <div className="text-[10px]">g</div>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-2">
                   <div className="text-[10px] text-stone-500">カリウム</div>
-                  <div className="font-bold">{result.total_nutrition.potassium_mg}</div>
+                  <div className="font-bold">{result.total_nutrition.potassium_mg ?? "—"}</div>
                   <div className="text-[10px]">mg</div>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-2">
                   <div className="text-[10px] text-stone-500">リン</div>
-                  <div className="font-bold">{result.total_nutrition.phosphorus_mg}</div>
+                  <div className="font-bold">{result.total_nutrition.phosphorus_mg ?? "—"}</div>
+                  <div className="text-[10px]">mg</div>
+                </div>
+                <div className="bg-stone-50 rounded-xl p-2">
+                  <div className="text-[10px] text-stone-500">鉄</div>
+                  <div className="font-bold">{result.total_nutrition.iron_mg ?? "—"}</div>
+                  <div className="text-[10px]">mg</div>
+                </div>
+                <div className="bg-stone-50 rounded-xl p-2">
+                  <div className="text-[10px] text-stone-500">亜鉛</div>
+                  <div className="font-bold">{result.total_nutrition.zinc_mg ?? "—"}</div>
                   <div className="text-[10px]">mg</div>
                 </div>
               </div>
@@ -694,8 +866,15 @@ export default function App() {
                       <span className="font-bold text-stone-800">{d.name}</span>
                       <span className="text-stone-500 ml-2">({d.estimated_amount_g}g)</span>
                     </div>
-                    <div className="text-stone-600">
-                      {d.nutrition?.energy_kcal}kcal / 塩分{d.nutrition?.salt_g}g
+                    <div className="text-stone-600 text-right">
+                      <div>{d.nutrition?.energy_kcal}kcal / 塩分{d.nutrition?.salt_g}g</div>
+                      {(d.nutrition?.iron_mg !== undefined || d.nutrition?.zinc_mg !== undefined) && (
+                        <div className="text-[10px] text-stone-500">
+                          {d.nutrition?.iron_mg !== undefined ? `鉄 ${d.nutrition.iron_mg}mg` : ""}
+                          {d.nutrition?.iron_mg !== undefined && d.nutrition?.zinc_mg !== undefined ? " / " : ""}
+                          {d.nutrition?.zinc_mg !== undefined ? `亜鉛 ${d.nutrition.zinc_mg}mg` : ""}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -767,7 +946,7 @@ export default function App() {
             </div>
             {(category === "透析患者" || category === "保存期CKD") && (
               <p className="text-[11px] text-stone-500 mt-1.5">
-                ※カリウムが気になる旬の野菜・芋類は、茹でこぼしや水にさらす工夫を取り入れて調整してください。
+                ※カリウム・リン・鉄・亜鉛の必要量は病態や検査値によって変わります。主治医・管理栄養士の指示を優先してください。
               </p>
             )}
           </div>
