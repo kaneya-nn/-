@@ -25,6 +25,26 @@ const SLOW_EXERCISES = [
   "椅子に座ったまま、両手を組んで前に伸ばし、背中を丸める・伸ばす動きをゆっくり5回行いましょう。",
 ];
 
+// 日本人の食事摂取基準：推定エネルギー必要量（kcal/日）
+// [性別][年齢区分] = [活動レベルI（低い）, II（ふつう）, III（高い）]
+// ※75歳以上は活動レベルIIIの設定がないため、IIの値を用いる
+const EER_TABLE = {
+  male: {
+    "18-29": [2300, 2650, 3050],
+    "30-49": [2300, 2700, 3050],
+    "50-64": [2200, 2600, 2950],
+    "65-74": [2050, 2400, 2750],
+    "75+": [1800, 2100, 2100],
+  },
+  female: {
+    "18-29": [1700, 2000, 2300],
+    "30-49": [1750, 2050, 2350],
+    "50-64": [1650, 1950, 2250],
+    "65-74": [1550, 1850, 2100],
+    "75+": [1400, 1650, 1650],
+  },
+};
+
 function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -52,9 +72,8 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
-
-// Googleカレンダーの予定作成URLを作る（分析結果を食事記録として保存）
-const buildGoogleCalendarUrl = (result) => {
+// Googleカレンダーの予定作成URLを作る（分析結果＋目標目安を食事記録として保存）
+const buildGoogleCalendarUrl = (result, targetContext = null) => {
   const formatCalendarDate = (date) => {
     return date.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
   };
@@ -88,6 +107,56 @@ const buildGoogleCalendarUrl = (result) => {
     });
   }
 
+  if (targetContext) {
+    detailLines.push("");
+    detailLines.push("【体格・目標カロリー目安】");
+    detailLines.push(
+      `・区分：${targetContext.category} ／ 性別：${targetContext.genderLabel}`
+    );
+    detailLines.push(
+      `・標準体重（BMI22）：${targetContext.standardWeight} kg ／ 基準体重：${targetContext.activeWeight} kg`
+    );
+    if (targetContext.dailyTargetKcalMin !== null && targetContext.dailyTargetKcalMin !== undefined) {
+      detailLines.push(
+        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcalMin}〜${targetContext.dailyTargetKcalMax} kcal（1食あたり約 ${targetContext.mealTargetKcalMin}〜${targetContext.mealTargetKcalMax} kcal）`
+      );
+      detailLines.push(
+        `・活動レベル「${targetContext.activityLabel}」での目安：1日約 ${targetContext.dailyTargetKcalPoint} kcal（1食あたり約 ${targetContext.mealTargetKcalPoint} kcal）`
+      );
+      if (t.energy_kcal !== undefined) {
+        const e = Number(t.energy_kcal);
+        let compareText;
+        if (e > targetContext.mealTargetKcalMax) {
+          compareText = `1食目安の上限より +${Math.round(e - targetContext.mealTargetKcalMax)} kcal`;
+        } else if (e < targetContext.mealTargetKcalMin) {
+          compareText = `1食目安の下限より ${Math.round(e - targetContext.mealTargetKcalMin)} kcal`;
+        } else {
+          compareText = "1食目安の範囲内";
+        }
+        detailLines.push(`・今回の目安比較：${compareText}`);
+      }
+    }
+    if (
+      (targetContext.dailyTargetKcalMin === null ||
+        targetContext.dailyTargetKcalMin === undefined) &&
+      targetContext.dailyTargetKcalPoint
+    ) {
+      detailLines.push(
+        `・1日の目標カロリー目安：約 ${targetContext.dailyTargetKcalPoint} kcal（推定エネルギー必要量・活動レベル「${targetContext.activityLabel}」／1食あたり約 ${targetContext.mealTargetKcalPoint} kcal）`
+      );
+      if (t.energy_kcal !== undefined) {
+        const diffKcal = Math.round(Number(t.energy_kcal) - targetContext.mealTargetKcalPoint);
+        const diffText =
+          diffKcal > 0
+            ? `1食目安より +${diffKcal} kcal`
+            : diffKcal < 0
+              ? `1食目安より ${diffKcal} kcal`
+              : "1食目安通り";
+        detailLines.push(`・今回の目安比較：${diffText}`);
+      }
+    }
+  }
+
   if (result.evaluation?.overall_summary) {
     detailLines.push("");
     detailLines.push(`【総合評価】\n${result.evaluation.overall_summary}`);
@@ -103,8 +172,8 @@ const buildGoogleCalendarUrl = (result) => {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 };
 
-const handleSaveToCalendar = (result) => {
-  const url = buildGoogleCalendarUrl(result);
+const handleSaveToCalendar = (result, targetContext = null) => {
+  const url = buildGoogleCalendarUrl(result, targetContext);
   window.open(url, "_blank", "noopener,noreferrer");
 };
 
@@ -113,6 +182,9 @@ export default function App() {
   const albumInputRef = useRef(null);
 
   const [category, setCategory] = useState("一般");
+  const [gender, setGender] = useState("male"); // "male" | "female" | "unspecified"
+  const [activity, setActivity] = useState("normal"); // "low" | "normal" | "high"
+  const [ageBand, setAgeBand] = useState("30-49"); // 一般の推定エネルギー必要量用
   const [detail, setDetail] = useState("");
   const [heightCm, setHeightCm] = useState("165");
   const [weightKg, setWeightKg] = useState("");
@@ -129,6 +201,9 @@ export default function App() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       if (saved.category) setCategory(saved.category);
+      if (saved.gender) setGender(saved.gender);
+      if (saved.activity) setActivity(saved.activity);
+      if (saved.ageBand) setAgeBand(saved.ageBand);
       if (saved.detail) setDetail(saved.detail);
       if (saved.heightCm) setHeightCm(saved.heightCm);
       if (saved.weightKg) setWeightKg(saved.weightKg);
@@ -142,12 +217,24 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ category, detail, heightCm, weightKg, month })
+        JSON.stringify({ category, gender, activity, ageBand, detail, heightCm, weightKg, month })
       );
     } catch {
       // ignore storage errors
     }
-  }, [category, detail, heightCm, weightKg, month]);
+  }, [category, gender, activity, ageBand, detail, heightCm, weightKg, month]);
+
+  const genderLabel = useMemo(() => {
+    if (gender === "male") return "男性";
+    if (gender === "female") return "女性";
+    return "指定なし";
+  }, [gender]);
+
+  const activityLabel = useMemo(() => {
+    if (activity === "low") return "低い";
+    if (activity === "high") return "高い";
+    return "ふつう";
+  }, [activity]);
 
   const bodyMetrics = useMemo(() => {
     const h = parseFloat(heightCm);
@@ -165,19 +252,108 @@ export default function App() {
       else bmiLabel = "肥満";
     }
 
-    return { standardWeight, activeWeight, isDefaultWeight: !( !Number.isNaN(w) && w > 20 ), bmi, bmiLabel };
-  }, [heightCm, weightKg]);
+    // 1日の目標カロリー目安（kcal）：各基準の係数範囲で算出（性別では分けない）
+    // 透析患者：30〜35 kcal/kg標準体重（日本透析医学会「慢性透析患者の食事療法基準」2014）
+    // 保存期CKD：25〜35 kcal/kg標準体重（日本腎臓学会「慢性腎臓病に対する食事療法基準」2026）
+    // 一般：係数方式の基準がないため、数値目標は出さない
+    let kcalPerKgRange = null;
+    if (category === "透析患者") {
+      kcalPerKgRange = [30, 35];
+    } else if (category === "保存期CKD") {
+      kcalPerKgRange = [25, 35];
+    }
+
+    const dailyTargetKcalMin = kcalPerKgRange ? Math.round(activeWeight * kcalPerKgRange[0]) : null;
+    const dailyTargetKcalMax = kcalPerKgRange ? Math.round(activeWeight * kcalPerKgRange[1]) : null;
+    const mealTargetKcalMin = kcalPerKgRange ? Math.round(dailyTargetKcalMin / 3) : null;
+    const mealTargetKcalMax = kcalPerKgRange ? Math.round(dailyTargetKcalMax / 3) : null;
+
+    // 活動レベルに応じた目安（点）：透析・保存期は基準の範囲の中で活動量により選ぶ
+    // 透析：低い30／ふつう32.5／高い35、保存期：低い25／ふつう30／高い35（kcal/kg標準体重）
+    // 一般：推定エネルギー必要量（性別×年齢×活動レベル）を使用（性別「指定なし」では出さない）
+    let dailyTargetKcalPoint = null;
+    if (category === "透析患者") {
+      const perKg = activity === "low" ? 30 : activity === "high" ? 35 : 32.5;
+      dailyTargetKcalPoint = Math.round(activeWeight * perKg);
+    } else if (category === "保存期CKD") {
+      const perKg = activity === "low" ? 25 : activity === "high" ? 35 : 30;
+      dailyTargetKcalPoint = Math.round(activeWeight * perKg);
+    } else if (gender === "male" || gender === "female") {
+      const idx = activity === "low" ? 0 : activity === "high" ? 2 : 1;
+      dailyTargetKcalPoint = EER_TABLE[gender][ageBand][idx];
+    }
+    const mealTargetKcalPoint = dailyTargetKcalPoint ? Math.round(dailyTargetKcalPoint / 3) : null;
+
+    return {
+      standardWeight,
+      activeWeight,
+      isDefaultWeight: !(!Number.isNaN(w) && w > 20),
+      bmi,
+      bmiLabel,
+      dailyTargetKcalMin,
+      dailyTargetKcalMax,
+      mealTargetKcalMin,
+      mealTargetKcalMax,
+      dailyTargetKcalPoint,
+      mealTargetKcalPoint,
+    };
+  }, [heightCm, weightKg, category, gender, activity, ageBand]);
 
   const mealTargetSummary = useMemo(() => {
     const w = bodyMetrics.activeWeight;
     if (category === "透析患者") {
-      return `1食目安：${Math.round((w * 30) / 3)}〜${Math.round((w * 35) / 3)} kcal / たんぱく質 ${((w * 0.9) / 3).toFixed(1)}〜${((w * 1.2) / 3).toFixed(1)} g / 食塩 2.0 g未満`;
+      return `1日目安 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${bodyMetrics.dailyTargetKcalPoint}kcal）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal / たんぱく質 ${((w * 0.9) / 3).toFixed(1)}〜${((w * 1.2) / 3).toFixed(1)}g / 食塩 2.0g未満`;
     }
     if (category === "保存期CKD") {
-      return `1食目安：${Math.round((w * 25) / 3)}〜${Math.round((w * 35) / 3)} kcal / 食塩 2.0 g未満`;
+      return `1日目安 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${bodyMetrics.dailyTargetKcalPoint}kcal）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal / 食塩 2.0g未満`;
+    }
+    if (bodyMetrics.dailyTargetKcalPoint) {
+      return `1日目安 約${bodyMetrics.dailyTargetKcalPoint}kcal（推定エネルギー必要量・活動レベル${activityLabel}）／ 1食目安 約${bodyMetrics.mealTargetKcalPoint}kcal（主食・主菜・副菜バランス）／ 食塩 約2.0〜2.5g以下`;
     }
     return `1食目安：主食・主菜・副菜のバランス（野菜120g目安）／食塩 約2.0〜2.5 g以下`;
-  }, [category, bodyMetrics.activeWeight]);
+  }, [category, bodyMetrics, activityLabel]);
+
+  const targetContext = useMemo(
+    () => ({
+      category,
+      gender,
+      genderLabel,
+      standardWeight: bodyMetrics.standardWeight,
+      activeWeight: bodyMetrics.activeWeight,
+      dailyTargetKcalMin: bodyMetrics.dailyTargetKcalMin,
+      dailyTargetKcalMax: bodyMetrics.dailyTargetKcalMax,
+      mealTargetKcalMin: bodyMetrics.mealTargetKcalMin,
+      mealTargetKcalMax: bodyMetrics.mealTargetKcalMax,
+      dailyTargetKcalPoint: bodyMetrics.dailyTargetKcalPoint,
+      mealTargetKcalPoint: bodyMetrics.mealTargetKcalPoint,
+      activityLabel,
+    }),
+    [category, gender, genderLabel, activityLabel, bodyMetrics]
+  );
+
+  // 分析結果のエネルギーと、活動レベルに応じた1食目安を比較したコメント生成
+  const calorieGuidanceComment = useMemo(() => {
+    const mealEnergy = Number(result?.total_nutrition?.energy_kcal);
+    if (!result || Number.isNaN(mealEnergy) || mealEnergy <= 0) return "";
+    if (bodyMetrics.mealTargetKcalPoint === null) return "";
+
+    const point = bodyMetrics.mealTargetKcalPoint;
+    let baseInfo;
+    if (bodyMetrics.mealTargetKcalMin !== null) {
+      baseInfo = `標準体重${bodyMetrics.standardWeight}kg基準の1日目標は約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal、活動レベル「${activityLabel}」での1食目安は約${point}kcalです。`;
+    } else {
+      baseInfo = `推定エネルギー必要量（${genderLabel}・${ageBand}歳・活動レベル「${activityLabel}」）の1日目安は約${bodyMetrics.dailyTargetKcalPoint}kcal、1食あたり約${point}kcalです。`;
+    }
+
+    const diff = Math.round(mealEnergy - point);
+    if (Math.abs(diff) <= 100) {
+      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食の目安にほぼ収まっています。ほかの食事でもこのペースを意識すると続けやすいです。`;
+    }
+    if (diff > 100) {
+      return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${diff}kcal多めです。次の食事や間食で主食・油・甘いものを控えめに調整してみてください。`;
+    }
+    return `${baseInfo} 今回の食事（${mealEnergy}kcal）は1食目安より約${Math.abs(diff)}kcal控えめです。エネルギー不足にならないよう、必要な栄養や次の食事の量もあわせて確認しましょう。`;
+  }, [result, bodyMetrics, activityLabel, genderLabel, ageBand]);
 
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
@@ -201,9 +377,19 @@ export default function App() {
           imageBase64: currentImg.base64,
           mimeType: currentImg.mimeType,
           category,
+          gender: genderLabel,
+          activity: activityLabel,
+          ageBand,
           detail,
           heightCm,
           weightKg: bodyMetrics.activeWeight,
+          standardWeightKg: bodyMetrics.standardWeight,
+          dailyTargetKcalMin: bodyMetrics.dailyTargetKcalMin,
+          dailyTargetKcalMax: bodyMetrics.dailyTargetKcalMax,
+          mealTargetKcalMin: bodyMetrics.mealTargetKcalMin,
+          mealTargetKcalMax: bodyMetrics.mealTargetKcalMax,
+          dailyTargetKcalPoint: bodyMetrics.dailyTargetKcalPoint,
+          mealTargetKcalPoint: bodyMetrics.mealTargetKcalPoint,
           month,
           notes: combinedNotes,
           targetPerMeal: mealTargetSummary,
@@ -269,7 +455,47 @@ export default function App() {
             ))}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div>
+              <label className="block text-stone-500 mb-1">性別</label>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5"
+              >
+                <option value="male">男性</option>
+                <option value="female">女性</option>
+                <option value="unspecified">指定なし</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-stone-500 mb-1">活動レベル</label>
+              <select
+                value={activity}
+                onChange={(e) => setActivity(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5"
+              >
+                <option value="low">低い（座りがち）</option>
+                <option value="normal">ふつう</option>
+                <option value="high">高い（よく動く）</option>
+              </select>
+            </div>
+            {category === "一般" && (
+              <div>
+                <label className="block text-stone-500 mb-1">年齢</label>
+                <select
+                  value={ageBand}
+                  onChange={(e) => setAgeBand(e.target.value)}
+                  className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5"
+                >
+                  <option value="18-29">18〜29歳</option>
+                  <option value="30-49">30〜49歳</option>
+                  <option value="50-64">50〜64歳</option>
+                  <option value="65-74">65〜74歳</option>
+                  <option value="75+">75歳以上</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-stone-500 mb-1">身長 (cm)</label>
               <input
@@ -323,7 +549,7 @@ export default function App() {
           </div>
 
           <p className="text-[11px] bg-teal-50 text-teal-900 rounded-xl px-3 py-2">
-            基準体重 {bodyMetrics.activeWeight}kg{bodyMetrics.isDefaultWeight ? "（標準体重目安）" : ""}で算出：{mealTargetSummary}
+            {genderLabel}・基準体重 {bodyMetrics.activeWeight}kg{bodyMetrics.isDefaultWeight ? "（標準体重目安）" : ""}で算出：{mealTargetSummary}
           </p>
         </section>
 
@@ -418,9 +644,15 @@ export default function App() {
               {result.meta?.disclaimer || "写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"}
             </p>
 
-            <div className="bg-teal-50/70 rounded-xl p-3">
-              <h2 className="text-sm font-bold text-teal-900 mb-1">今回の食事の総合評価</h2>
+            <div className="bg-teal-50/70 rounded-xl p-3 space-y-2">
+              <h2 className="text-sm font-bold text-teal-900">今回の食事の総合評価</h2>
               <p className="text-sm text-stone-800 leading-relaxed">{result.evaluation?.overall_summary}</p>
+              {calorieGuidanceComment && (
+                <p className="text-xs text-teal-950 bg-white/80 rounded-lg p-2.5 leading-relaxed border border-teal-100">
+                  <span className="font-bold">目標カロリー目安コメント：</span>
+                  {calorieGuidanceComment}
+                </p>
+              )}
             </div>
 
             {result.total_nutrition && (
@@ -513,7 +745,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => handleSaveToCalendar(result)}
+              onClick={() => handleSaveToCalendar(result, targetContext)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
             >
               <Calendar size={16} />
