@@ -52,6 +52,7 @@ const DEFAULT_FAMILY_PROFILES = [
     heightCm: "168",
     weightKg: "64",
     urineOutputMl: "0",
+    detail: "",
   },
   {
     id: "member_mother",
@@ -68,7 +69,6 @@ const DEFAULT_FAMILY_PROFILES = [
   },
 ];
 
-// 新規追加・訂正用の代表的な食材・料理プリセット（100gあたりの目安・水分含む）
 const FOOD_PRESETS_PER_100G = [
   {
     label: "ごはん（白米）",
@@ -265,7 +265,52 @@ function compressImageToBase64(file, maxWidth = 1024, quality = 0.8) {
   });
 }
 
-// 料理名と量（g）から水分量（mL）を推定補完するヘルパー（APIがwater_mlを返さない場合用）
+// 入力された検査値・メモから、AIが優先的に見るべきポイントを整理するヘルパー
+function buildPriorityFocusList(detailText = "", notesText = "", category = "一般") {
+  const combined = `${detailText} ${notesText}`.trim();
+  const points = [];
+
+  if (/貧血|hb|ヘモグロビン|鉄|フェリチン|esa/i.test(combined)) {
+    points.push(
+      "貧血・鉄関連の記載あり：鉄・たんぱく質・栄養状態の視点に触れつつ、主治医の指示や服薬状況の確認を促してください。"
+    );
+  }
+  if (/k高め|カリウム|高k|k値/i.test(combined)) {
+    points.push(
+      "カリウム注意の記載あり：生野菜・果物・いも類・汁物などのカリウム量や、ゆでこぼし・水さらしなどの工夫を具体的に示してください。"
+    );
+  }
+  if (/p高め|リン|高p|p値|無機リン|添加物|リン酸/i.test(combined)) {
+    points.push(
+      "リン注意の記載あり：有機リンだけでなく、加工食品・練り製品・弁当・飲料などに含まれるリン酸塩（無機リン）は吸収率が高いため、加工度合いや原材料表示の確認に注意して助言してください。"
+    );
+  }
+  if (/血圧|降圧/i.test(combined)) {
+    points.push(
+      "血圧・減塩の記載あり：食塩相当量を特に意識し、汁物を残す・加工食品や外食の塩分・調味料（醤油・ソース・ドレッシング）の使い方など、無理なく続けられる減塩の工夫を具体的に示してください。"
+    );
+  }
+  if (/水分|除水|体重増|dw|ドライ/i.test(combined) || category === "透析患者") {
+    points.push(
+      "水分管理の視点：汁物・飲料・料理に含まれる水分量も意識し、無理のない範囲で水分摂取の目安に配慮してください。"
+    );
+  }
+  if (/残|半分|少なめ|多め|おかわり|調味料|ドレッシング|ソース/i.test(combined)) {
+    points.push(
+      "食事量・残量・調味料の補足あり：写真だけでなくテキストの残量や調味料の補足も反映して推定・評価してください。"
+    );
+  }
+
+  if (detailText.trim()) {
+    points.push(`検査値・体質メモ原文：「${detailText.trim()}」`);
+  }
+  if (notesText.trim()) {
+    points.push(`食事・調理メモ原文：「${notesText.trim()}」`);
+  }
+
+  return points;
+}
+
 function estimateDishWaterMl(dish) {
   const existing = Number(dish?.nutrition?.water_ml);
   if (!Number.isNaN(existing) && existing >= 0) return Math.round(existing);
@@ -281,7 +326,6 @@ function estimateDishWaterMl(dish) {
   return Math.round(g * 0.62);
 }
 
-// 料理一覧の栄養（水分含む）を正規化し合計を再計算するヘルパー
 function normalizeAndRecalculate(dishes = [], fallbackTotal = {}) {
   const normalizedDishes = (Array.isArray(dishes) ? dishes : []).map((d) => {
     const waterMl = estimateDishWaterMl(d);
@@ -520,10 +564,8 @@ export default function App() {
   const fridgeCameraInputRef = useRef(null);
   const fridgeAlbumInputRef = useRef(null);
 
-  // モード切り替え（meal: 食事記録・栄養分析 / fridge: 家にある食材から献立提案）
   const [activeMode, setActiveMode] = useState("meal");
 
-  // 家族プロフィール管理
   const [familyProfiles, setFamilyProfiles] = useState(DEFAULT_FAMILY_PROFILES);
   const [activeProfileId, setActiveProfileId] = useState(DEFAULT_FAMILY_PROFILES[0].id);
   const [memberName, setMemberName] = useState(DEFAULT_FAMILY_PROFILES[0].name);
@@ -550,13 +592,11 @@ export default function App() {
   const [latestHistoryId, setLatestHistoryId] = useState(null);
   const [clarificationAnswer, setClarificationAnswer] = useState("");
 
-  // 食材・料理の訂正モード用state
   const [isEditingDishes, setIsEditingDishes] = useState(false);
   const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
   const [customDishName, setCustomDishName] = useState("");
   const [customDishAmountG, setCustomDishAmountG] = useState("100");
 
-  // 家にある食材から献立提案＆作り方表示用state
   const [fridgeImageData, setFridgeImageData] = useState(null);
   const [fridgeNotes, setFridgeNotes] = useState("");
   const [fridgeLoading, setFridgeLoading] = useState(false);
@@ -567,7 +607,6 @@ export default function App() {
   const [recipeDetailLoading, setRecipeDetailLoading] = useState(false);
   const [recipeDetailsMap, setRecipeDetailsMap] = useState({});
 
-  // 食事履歴（localStorage）
   const [mealHistory, setMealHistory] = useState([]);
   const [selectedHistoryDate, setSelectedHistoryDate] = useState(() => getTodayDateKey());
   const [expandedHistoryId, setExpandedHistoryId] = useState(null);
@@ -855,7 +894,6 @@ export default function App() {
   const isElderly = ageGroup === "65to74" || ageGroup === "75plus";
   const isLateElderly = ageGroup === "75plus";
 
-  // 透析患者の1日総水分目安（自尿 ＋ 500mL）
   const parsedUrineMl = useMemo(() => {
     const val = parseFloat(urineOutputMl);
     return !Number.isNaN(val) && val >= 0 ? Math.round(val) : 0;
@@ -1115,6 +1153,11 @@ export default function App() {
     activityLabel,
   ]);
 
+  const priorityFocusPoints = useMemo(
+    () => buildPriorityFocusList(detail, `${notes} ${fridgeNotes}`, category),
+    [detail, notes, fridgeNotes, category]
+  );
+
   const targetContext = useMemo(
     () => ({
       memberName,
@@ -1285,7 +1328,6 @@ export default function App() {
     }));
   }, [dailyHistoryTotals, dailyTargets, category]);
 
-  // 透析患者の「その他の時間に飲んでいい目安量（残り飲水枠）」
   const remainingDrinkableWaterMl = useMemo(() => {
     if (category !== "透析患者" || !dailyWaterLimitMl) return null;
     return dailyWaterLimitMl - dailyHistoryTotals.water_ml;
@@ -1298,7 +1340,7 @@ export default function App() {
     if (latestHistoryId === id) setLatestHistoryId(null);
   };
 
-  // ① 食事写真の解析
+  // ① 食事写真の解析（検査値・貧血・リン注意点などを強調してAIへ伝達）
   const handleFileChange = async (e, overrideNotes = null) => {
     const file = e?.target?.files?.[0];
     if (!file && !imageData) return;
@@ -1314,12 +1356,25 @@ export default function App() {
 
       setLoading(true);
       const combinedNotes = overrideNotes !== null ? `${notes} / 補足回答: ${overrideNotes}` : notes;
+      const focusPoints = buildPriorityFocusList(detail, combinedNotes, category);
       const stageDetail =
         category === "保存期CKD"
-          ? `対象:${memberName || "未指定"} / CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / ${detail}`
+          ? `対象:${memberName || "未指定"} / CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
           : category === "透析患者"
-            ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日水分目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500) / ${detail}`
-            : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / ${detail}`;
+            ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日水分目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500) / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
+            : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`;
+
+      const promptOverride = [
+        `あなたは臨床経験豊富な日本の管理栄養士です。対象者（${memberName || "対象者"}・${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg）の食事写真を分析してください。`,
+        `1日の目安：${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}。`,
+        focusPoints.length > 0
+          ? `【特に重視して評価・助言するポイント】\n- ${focusPoints.join("\n- ")}`
+          : "",
+        `【リン・加工食品に関する注意】加工食品・練り製品・弁当・惣菜・飲料などに使われるリン酸塩（無機リン）は吸収率が高いため、加工度合いや原材料表示の確認にも配慮してください。`,
+        `必ず次のJSON形式のみで返答してください：{"status":"success","meta":{"disclaimer":"写真からの推定目安です。主治医・担当管理栄養士の指示を優先してください。"},"total_nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0},"dishes":[{"name":"料理名","estimated_amount_g":100,"nutrition":{"energy_kcal":0,"protein_g":0,"salt_g":0,"potassium_mg":0,"phosphorus_mg":0,"iron_mg":0,"zinc_mg":0,"water_ml":0}}],"evaluation":{"overall_summary":"","good_points":[{"title":"","detail":""}],"caution_points":[{"target_dish":"","detail":""}],"actionable_tips":[{"action":"","expected_effect":""}],"warm_closing_message":""}}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -1333,6 +1388,7 @@ export default function App() {
           ageGroup: ageGroupLabel,
           gender: genderLabel,
           detail: stageDetail,
+          priorityFocus: focusPoints,
           heightCm,
           weightKg: bodyMetrics.activeWeight,
           standardWeightKg: bodyMetrics.standardWeight,
@@ -1345,6 +1401,7 @@ export default function App() {
           month,
           notes: combinedNotes,
           targetPerMeal: `${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`,
+          promptOverride,
         }),
       });
 
@@ -1418,7 +1475,19 @@ export default function App() {
       }
 
       setFridgeLoading(true);
-      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg） / ${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${detail}`;
+      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category);
+      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}・基準体重${bodyMetrics.activeWeight}kg） / ${nutritionGuideline.energyText} / ${nutritionGuideline.proteinText} / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`;
+
+      const promptOverride = [
+        `あなたは日本の臨床経験豊富な管理栄養士です。写真に写っている家にある食材を読み取り、対象者（${conditionSummary}）の体調管理・塩分・カリウム・リン・水分・エネルギー目標に配慮したおすすめ料理を3〜4品提案してください。`,
+        focusPoints.length > 0
+          ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}`
+          : "",
+        `【リン・加工食品に関する注意】リン酸塩などの無機リンは吸収率が高いため、加工食品を多用しない組み立てや原材料表示の確認にも配慮してください。`,
+        `必ず次のJSON形式のみで返答してください：{"detected_ingredients":["食材1","食材2"],"suggestions":[{"title":"料理名","cook_time":"約15分","used_ingredients":["使う食材1","使う食材2"],"extra_seasonings":["醤油小さじ1","生姜"],"nutrition_point":"減塩・カリウム調整・栄養面のポイント","estimated_per_serving":{"energy_kcal":300,"protein_g":18.0,"salt_g":1.4,"potassium_mg":450,"phosphorus_mg":180,"water_ml":150}}]}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -1432,9 +1501,10 @@ export default function App() {
           ageGroup: ageGroupLabel,
           gender: genderLabel,
           month,
-          detail: conditionSummary,
+          detail: `${conditionSummary} / ${detail || ""}`,
+          priorityFocus: focusPoints,
           notes: fridgeNotes,
-          promptOverride: `あなたは日本の臨床経験豊富な管理栄養士です。写真に写っている家にある食材（冷蔵庫・キッチン食材）を読み取り、対象者（${conditionSummary}）の体調管理・塩分・カリウム・リン・水分・エネルギー目標に配慮したおすすめ料理を3〜4品提案してください。必ず次のJSON形式のみで返答してください：{"detected_ingredients":["食材1","食材2"],"suggestions":[{"title":"料理名","cook_time":"約15分","used_ingredients":["使う食材1","使う食材2"],"extra_seasonings":["醤油小さじ1","生姜"],"nutrition_point":"減塩・カリウム調整・栄養面のポイント","estimated_per_serving":{"energy_kcal":300,"protein_g":18.0,"salt_g":1.4,"potassium_mg":450,"phosphorus_mg":180,"water_ml":150}}]}`,
+          promptOverride,
         }),
       });
 
@@ -1445,7 +1515,6 @@ export default function App() {
         setDetectedIngredients(Array.isArray(json.detected_ingredients) ? json.detected_ingredients : []);
         setSuggestedRecipes(json.suggestions);
       } else if (Array.isArray(json.dishes) && json.dishes.length > 0) {
-        // 既存バックエンドがdishes形式のみで返した場合のフォールバック
         setDetectedIngredients(json.dishes.map((d) => d.name).filter(Boolean));
         setSuggestedRecipes([
           {
@@ -1458,7 +1527,7 @@ export default function App() {
           },
         ]);
       } else {
-        throw new Error("食材からおすすすめ料理を作成できませんでした。別の角度でもう一度お試しください。");
+        throw new Error("食材からおすすめ料理を作成できませんでした。別の角度でもう一度お試しください。");
       }
     } catch (err) {
       setFridgeError(err.message || "通信エラーが発生しました");
@@ -1482,7 +1551,20 @@ export default function App() {
 
     setRecipeDetailLoading(true);
     try {
-      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}） / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText}`;
+      const focusPoints = buildPriorityFocusList(detail, fridgeNotes, category);
+      const conditionSummary = `${memberName || "対象者"}（${nutritionGuideline.badge}・${genderLabel}） / ${nutritionGuideline.saltAndMineralText} / ${nutritionGuideline.waterText} / ${nutritionGuideline.traceMineralText}`;
+
+      const promptOverride = [
+        `あなたは日本の管理栄養士です。料理「${recipe.title}」（使用食材：${(recipe.used_ingredients || []).join("、")}）の1人分の作り方を、対象者（${conditionSummary}）向けにわかりやすく教えてください。`,
+        focusPoints.length > 0
+          ? `【特に重視する検査値・体調ポイント】\n- ${focusPoints.join("\n- ")}`
+          : "",
+        `透析・保存期CKDの場合は下ゆで・水さらし・減塩・水分控えめ・リン酸塩（無機リン）の注意点も入れてください。`,
+        `必ず次のJSON形式のみで返答してください：{"title":"${recipe.title}","ingredients_list":["材料1（分量）","材料2（分量）"],"steps":["手順1","手順2","手順3"],"dietitian_tips":"下ごしらえ・減塩・カリウム/リン/水分/貧血配慮のコツ"}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1495,9 +1577,10 @@ export default function App() {
           ageGroup: ageGroupLabel,
           gender: genderLabel,
           month,
-          detail: conditionSummary,
+          detail: `${conditionSummary} / ${detail || ""}`,
+          priorityFocus: focusPoints,
           notes: `料理名:${recipe.title} / 使う食材:${(recipe.used_ingredients || []).join("、")}`,
-          promptOverride: `あなたは日本の管理栄養士です。料理「${recipe.title}」（使用食材：${(recipe.used_ingredients || []).join("、")}）の1人分の作り方を、対象者（${conditionSummary}）向けにわかりやすく教えてください。透析・保存期CKDの場合は下ゆで・水さらし・減塩・水分控えめの工夫も入れてください。必ず次のJSON形式のみで返答してください：{"title":"${recipe.title}","ingredients_list":["材料1（分量）","材料2（分量）"],"steps":["手順1","手順2","手順3"],"dietitian_tips":"下ごしらえ・減塩・カリウム/リン/水分調整のコツ"}`,
+          promptOverride,
         }),
       });
 
@@ -1512,7 +1595,6 @@ export default function App() {
           },
         }));
       } else {
-        // 既存バックエンド形式のフォールバック
         const fallbackTips =
           json?.evaluation?.actionable_tips?.map((t) => `${t.action}（${t.expected_effect}）`).join(" ／ ") ||
           recipe.nutrition_point ||
@@ -1828,7 +1910,7 @@ export default function App() {
 
           <div>
             <label className="block text-xs text-stone-500 mb-1">
-              検査値・運動習慣・補足（例：P高め、K高め、貧血ぎみ、散歩毎日30分）
+              検査値・貧血・補足（例：P高め、K高め、貧血ぎみ、散歩毎日30分）
             </label>
             <input
               type="text"
@@ -1837,6 +1919,11 @@ export default function App() {
               placeholder="指定なし"
               className="w-full rounded-lg border border-stone-200 px-3 py-1.5 text-sm"
             />
+            {priorityFocusPoints.length > 0 && (
+              <p className="text-[10px] text-teal-800 bg-teal-50 border border-teal-100 rounded-lg px-2.5 py-1 mt-1.5">
+                AIへ重点伝達：{priorityFocusPoints.length}件の注目ポイントを連携します
+              </p>
+            )}
           </div>
 
           <div className="bg-teal-50/90 border border-teal-200/80 rounded-xl p-3 space-y-1.5 text-xs text-teal-950">
@@ -1891,14 +1978,11 @@ export default function App() {
           </button>
         </div>
 
-        {/* ============================================================
-            ① 食べた食事を記録・栄養分析モード
-           ============================================================ */}
         {activeMode === "meal" && (
           <>
             <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
               <div>
-                <label className="block text-xs text-stone-500 mb-1">食事の補足（残した量・一緒に飲んだお茶の量など）</label>
+                <label className="block text-xs text-stone-500 mb-1">食事の補足（残した量・一緒に飲んだお茶の量・加工品など）</label>
                 <input
                   type="text"
                   value={notes}
@@ -1971,7 +2055,6 @@ export default function App() {
               )}
             </section>
 
-            {/* 解析結果 */}
             {result && result.status === "needs_clarification" && (
               <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
                 <p className="text-sm font-bold text-amber-900">管理栄養士からの確認</p>
@@ -2057,7 +2140,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 料理ごとの目安＋食材・量の訂正UI */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold text-stone-700">料理・食材ごとの目安</h3>
@@ -2253,7 +2335,6 @@ export default function App() {
               </section>
             )}
 
-            {/* スマホ内の食事履歴一覧＆1日合算表示 */}
             <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5">
@@ -2279,7 +2360,6 @@ export default function App() {
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {/* 透析患者向け：1日の水分収支＆残り飲水可能量カード */}
                   {category === "透析患者" && dailyWaterLimitMl !== null && (
                     <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-1.5">
                       <div className="flex items-center justify-between">
@@ -2465,9 +2545,6 @@ export default function App() {
           </>
         )}
 
-        {/* ============================================================
-            ② 家にある食材から献立提案＆作り方表示モード
-           ============================================================ */}
         {activeMode === "fridge" && (
           <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-4">
             <div className="space-y-1">
@@ -2476,7 +2553,7 @@ export default function App() {
                 家にある食材からおすすめ献立＆作り方提案
               </h2>
               <p className="text-xs text-stone-500">
-                冷蔵庫の中や使いたい食材を撮ると、{memberName ? `${memberName}の` : ""}体質・栄養目標に合った料理と作り方を提案します。
+                冷蔵庫の中や使いたい食材を撮ると、{memberName ? `${memberName}の` : ""}体質・検査値・栄養目標に合った料理と作り方を提案します。
               </p>
             </div>
 
@@ -2553,7 +2630,6 @@ export default function App() {
               </p>
             )}
 
-            {/* 認識した食材タグ */}
             {detectedIngredients.length > 0 && (
               <div className="bg-stone-50 rounded-xl p-3 border border-stone-200/70 space-y-1.5">
                 <span className="block text-[11px] font-bold text-stone-600">認識した家にある食材</span>
@@ -2570,7 +2646,6 @@ export default function App() {
               </div>
             )}
 
-            {/* おすすめ料理の提案カード一覧 */}
             {suggestedRecipes.length > 0 && (
               <div className="space-y-2.5">
                 <h3 className="text-xs font-bold text-teal-900">
@@ -2633,7 +2708,6 @@ export default function App() {
                         )}
                       </button>
 
-                      {/* 選択した料理の作り方表示 */}
                       {isOpen && (
                         <div className="px-3.5 pb-3.5 pt-2 border-t border-teal-200/70 bg-white space-y-3 text-xs">
                           {recipeDetailLoading && !detailData ? (
@@ -2682,7 +2756,6 @@ export default function App() {
           </section>
         )}
 
-        {/* 旬のおすすめ食材＆ゆっくり運動 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
           <div>
             <h2 className="text-sm font-bold text-stone-800 mb-1.5">{month}月の旬のおすすめ食材</h2>
