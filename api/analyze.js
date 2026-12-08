@@ -27,6 +27,9 @@ export default async function handler(req, res) {
       targetPerMeal,
       promptOverride,
       mode,
+      labelImageBase64,
+      labelMimeType,
+      images,
     } = req.body || {};
 
     if (!imageBase64) {
@@ -113,6 +116,23 @@ export default async function handler(req, res) {
 }
 `;
 
+    // 料理写真＋原材料ラベル写真の2枚に対応（重複は除いてGeminiへ送る）
+    const imageParts = [];
+    const seenImages = new Set();
+    const pushImage = (data, type) => {
+      if (data && !seenImages.has(data)) {
+        seenImages.add(data);
+        imageParts.push({
+          inline_data: { mime_type: type || "image/jpeg", data },
+        });
+      }
+    };
+    if (Array.isArray(images)) {
+      images.forEach((img) => pushImage(img?.base64, img?.mimeType));
+    }
+    pushImage(imageBase64, mimeType);
+    pushImage(labelImageBase64, labelMimeType);
+
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
       {
@@ -121,15 +141,7 @@ export default async function handler(req, res) {
         body: JSON.stringify({
           contents: [
             {
-              parts: [
-                { text: promptText },
-                {
-                  inline_data: {
-                    mime_type: mimeType,
-                    data: imageBase64,
-                  },
-                },
-              ],
+              parts: [{ text: promptText }, ...imageParts],
             },
           ],
           generationConfig: {
