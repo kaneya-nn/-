@@ -628,6 +628,7 @@ export default function App() {
 
   const [mealHistory, setMealHistory] = useState([]);
   const [selectedHistoryDate, setSelectedHistoryDate] = useState(() => getTodayDateKey());
+  const [exportMonth, setExportMonth] = useState("all");
   const [expandedHistoryId, setExpandedHistoryId] = useState(null);
 
   useEffect(() => {
@@ -1351,6 +1352,83 @@ export default function App() {
     if (category !== "透析患者" || !dailyWaterLimitMl) return null;
     return dailyWaterLimitMl - dailyHistoryTotals.water_ml;
   }, [category, dailyWaterLimitMl, dailyHistoryTotals.water_ml]);
+
+  // 履歴のCSV書き出し（月別／全期間）と月ごと削除
+  const historyMonths = useMemo(() => {
+    const set = new Set(
+      mealHistory.map((item) => (item.dateKey || "").slice(0, 7)).filter(Boolean)
+    );
+    return Array.from(set).sort().reverse();
+  }, [mealHistory]);
+
+  const handleExportHistoryHtml = () => {
+    const target =
+      exportMonth === "all"
+        ? mealHistory
+        : mealHistory.filter((item) => (item.dateKey || "").startsWith(exportMonth));
+    if (target.length === 0) {
+      setErrorMsg("書き出す記録がありません。");
+      return;
+    }
+    const escHtml = (v) =>
+      String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    const periodLabel = exportMonth === "all" ? "全期間" : exportMonth;
+    const cards = [...target]
+      .reverse()
+      .map((entry) => {
+        const n = entry.total_nutrition || {};
+        const dishLines = (entry.dishes || [])
+          .map((d) => {
+            const dn = d.nutrition || {};
+            return `<li>${escHtml(d.name)}（約${d.estimated_amount_g ?? "?"}g）：${dn.energy_kcal ?? "—"}kcal / たんぱく質${dn.protein_g ?? "—"}g / 食塩${dn.salt_g ?? "—"}g</li>`;
+          })
+          .join("");
+        const img = entry.thumbnailUrl
+          ? `<img src="${entry.thumbnailUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:8px;">`
+          : "";
+        return `<div class="card"><div class="head">${img}<div><div class="meta">${escHtml(formatDisplayDateTime(entry.createdAt))} ${escHtml(entry.categoryBadge || "")}</div><div class="title">${escHtml(entry.title)}</div><div class="total">${n.energy_kcal ?? "—"}kcal / たんぱく質${n.protein_g ?? "—"}g / 食塩${n.salt_g ?? "—"}g / カリウム${n.potassium_mg ?? "—"}mg / リン${n.phosphorus_mg ?? "—"}mg / 水分約${n.water_ml ?? "—"}mL</div></div></div>${dishLines ? `<ul>${dishLines}</ul>` : ""}${entry.overall_summary ? `<p class="summary">${escHtml(entry.overall_summary)}</p>` : ""}</div>`;
+      })
+      .join("\n");
+    const html = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>食事履歴 ${periodLabel}｜うちの管理栄養士</title>
+<style>body{font-family:sans-serif;font-size:15px;line-height:1.6;color:#1c1917;max-width:720px;margin:0 auto;padding:16px;background:#fafaf9}h1{font-size:19px}.card{background:#fff;border:1px solid #e7e5e4;border-radius:12px;padding:12px;margin-bottom:12px}.head{display:flex;gap:12px}.meta{font-size:12px;color:#78716c}.title{font-weight:bold}.total{font-size:13px;color:#44403c}ul{margin:8px 0 0;padding-left:20px;font-size:13px}.summary{margin:8px 0 0;font-size:13px;color:#44403c}</style>
+</head>
+<body>
+<h1>食事履歴（${periodLabel}）全${target.length}件</h1>
+<p>うちの管理栄養士アプリから書き出し。数値は写真からの推定目安です。</p>
+${cards}
+</body>
+</html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download =
+      exportMonth === "all" ? "meal-history-all.html" : `meal-history-${exportMonth}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDeleteHistoryMonth = () => {
+    if (exportMonth === "all") return;
+    const target = mealHistory.filter((item) => (item.dateKey || "").startsWith(exportMonth));
+    if (target.length === 0) return;
+    if (!window.confirm(`${exportMonth} の記録 ${target.length}件をすべて削除します。よろしいですか？`)) return;
+    const next = mealHistory.filter((item) => !(item.dateKey || "").startsWith(exportMonth));
+    persistMealHistory(next);
+    setExpandedHistoryId(null);
+    setLatestHistoryId(null);
+  };
 
   const handleDeleteHistoryItem = (id) => {
     const next = mealHistory.filter((item) => item.id !== id);
@@ -2563,6 +2641,42 @@ export default function App() {
                   ))}
                 </select>
               </div>
+
+              {mealHistory.length > 0 && (
+                <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2">
+                  <p className="text-xs font-bold text-stone-700">履歴の書き出し・月ごと削除</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={exportMonth}
+                      onChange={(e) => setExportMonth(e.target.value)}
+                      className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="all">全期間</option>
+                      {historyMonths.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleExportHistoryHtml}
+                      className="rounded-lg bg-teal-700 text-white text-xs font-bold px-3 py-1.5"
+                    >
+                      写真つきで保存
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteHistoryMonth}
+                      disabled={exportMonth === "all"}
+                      className="rounded-lg border border-rose-300 text-rose-700 text-xs font-bold px-3 py-1.5 disabled:opacity-40"
+                    >
+                      この月を削除
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-stone-500">
+                    保存したファイルは「ダウンロード」に入ります。ファイルアプリでUSBメモリへ移動できます。削除は書き出しが済んでからどうぞ。
+                  </p>
+                </div>
+              )}
 
               {filteredDayHistory.length === 0 ? (
                 <p className="text-xs text-stone-500 bg-stone-50 rounded-xl p-3 text-center">
