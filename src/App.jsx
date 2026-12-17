@@ -500,7 +500,7 @@ const buildGoogleCalendarUrl = (result, targetContext = null) => {
     }
     if (targetContext.category === "透析患者" && targetContext.dailyWaterLimitMl) {
       detailLines.push(
-        `・1日の総水分目安（自尿${targetContext.urineOutputMl}mL＋500mL）：${targetContext.dailyWaterLimitMl} mL`
+        `・1日の飲水目安（自尿${targetContext.urineOutputMl}mL＋500mL／食事の水分は含まない）：${targetContext.dailyWaterLimitMl} mL`
       );
     }
   }
@@ -1007,7 +1007,7 @@ export default function App() {
 
     const iron_mg = gender === "female" ? Number((8.5 / 3).toFixed(1)) : Number((7.3 / 3).toFixed(1));
     const zinc_mg = gender === "female" ? Number((7.5 / 3).toFixed(1)) : Number((9.3 / 3).toFixed(1));
-    const water_ml = dailyWaterLimitMl ? Math.round(dailyWaterLimitMl / 3) : null;
+    const water_ml = category === "透析患者" ? Math.round(1000 / 3) : null; // 食事由来水分の参考値（飲水目安とは別枠）
 
     return {
       energy_kcal,
@@ -1041,7 +1041,7 @@ export default function App() {
       phosphorus_mg: category === "透析患者" ? Math.round(w * proteinPerKgMax * 15) : 800,
       iron_mg: gender === "female" ? 8.5 : 7.3,
       zinc_mg: gender === "female" ? 7.5 : 9.3,
-      water_ml: dailyWaterLimitMl,
+      water_ml: category === "透析患者" ? 1000 : null, // 食事由来水分の参考値（飲水目安とは別枠）
     };
   }, [category, ckdStage, gender, bodyMetrics, isElderly, isLateElderly, dailyWaterLimitMl]);
 
@@ -1080,11 +1080,11 @@ export default function App() {
         energyText: `1日 約${bodyMetrics.dailyTargetKcalMin}〜${bodyMetrics.dailyTargetKcalMax}kcal（活動レベル${activityLabel}では約${dailyKcal}kcal・1食 約${mealKcal}kcal）`,
         proteinText: `1日 ${dailyProtMin}〜${dailyProtMax}g（1食 ${mealProtMin}〜${mealProtMax}g）`,
         saltAndMineralText: `食塩 6g/日未満（1食 2.0g未満）／ カリウム 2,000mg/日以下（1食 約${mealKMax}mg以下目安）／ リン たんぱく質×15mg以下（上限目安 約${dailyPMax}mg/日・1食 約${mealPMax}mg以下）`,
-        waterText: `1日 総水分目安 ${dailyWaterLimitMl}mL（自尿 ${parsedUrineMl}mL ＋ 500mL／食事由来水分を含む）`,
+        waterText: `1日 飲水目安 ${dailyWaterLimitMl}mL（自尿 ${parsedUrineMl}mL ＋ 500mL／食事の水分は含まない。食事由来水分は1日約800〜1,000mLが別枠の参考）`,
         traceMineralText,
         clinicalNote: isElderly
           ? "高齢の透析患者さんではPEW・フレイル予防のためエネルギーとたんぱく質を確保しつつ、リン・カリウム・食塩・水分（自尿＋500mL）を採血値や体重増加に合わせて調整しましょう。"
-          : "透析ガイドラインに基づき、エネルギー・たんぱく質を確保しつつ、カリウム（2,000mg/日以下）・リン・食塩（6g/日未満）・総水分（自尿＋500mL）の蓄積を防ぎましょう。",
+          : "透析ガイドラインに基づき、エネルギー・たんぱく質を確保しつつ、カリウム（2,000mg/日以下）・リン・食塩（6g/日未満）・飲水（自尿＋500mL目安、食事の水分は別枠）の蓄積を防ぎましょう。",
       };
     }
 
@@ -1254,11 +1254,11 @@ export default function App() {
     if (category === "透析患者" && perMealTargets.water_ml) {
       items.push({
         key: "water",
-        label: "食事由来水分",
+        label: "食事由来水分（参考）",
         value: t.water_ml,
         unit: "mL",
         target: perMealTargets.water_ml,
-        mode: "limit",
+        mode: "target",
       });
     }
 
@@ -1334,11 +1334,11 @@ export default function App() {
     if (category === "透析患者" && dailyTargets.water_ml) {
       items.push({
         key: "water",
-        label: "食事由来水分",
+        label: "食事由来水分（参考）",
         value: dailyHistoryTotals.water_ml,
         unit: "mL",
         target: dailyTargets.water_ml,
-        mode: "limit",
+        mode: "target",
       });
     }
 
@@ -1348,10 +1348,8 @@ export default function App() {
     }));
   }, [dailyHistoryTotals, dailyTargets, category]);
 
-  const remainingDrinkableWaterMl = useMemo(() => {
-    if (category !== "透析患者" || !dailyWaterLimitMl) return null;
-    return dailyWaterLimitMl - dailyHistoryTotals.water_ml;
-  }, [category, dailyWaterLimitMl, dailyHistoryTotals.water_ml]);
+  // 飲水目安（自尿＋500mL）は食事の水分とは別枠。食事水分を差し引いた「あと飲める量」は表示しない
+  const remainingDrinkableWaterMl = null;
 
   // 履歴のCSV書き出し（月別／全期間）と月ごと削除
   const historyMonths = useMemo(() => {
@@ -1483,7 +1481,7 @@ ${cards}
         category === "保存期CKD"
           ? `対象:${memberName || "未指定"} / CKDステージ:${ckdStage} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
           : category === "透析患者"
-            ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日水分目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500) / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
+            ? `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 1日飲水目安:${dailyWaterLimitMl}mL(自尿${parsedUrineMl}+500、食事の水分は含まない) / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`
             : `対象:${memberName || "未指定"} / 年齢区分:${ageGroupLabel} / 検査値・補足:${detail || "なし"} / 重点確認:${focusPoints.join(" | ")}`;
 
       const imageInstruction = hasBoth
@@ -1928,7 +1926,7 @@ ${cards}
                   1日の水分管理（自尿 ＋ 500mL）
                 </span>
                 <span className="text-xs font-bold text-sky-950">
-                  1日総水分目安：{dailyWaterLimitMl} mL
+                  1日飲水目安：{dailyWaterLimitMl} mL（食事の水分は別枠）
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs">
@@ -2689,10 +2687,10 @@ ${cards}
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-sky-950 flex items-center gap-1">
                           <Droplets className="w-4 h-4 text-sky-600" />
-                          1日の水分バランス（自尿{parsedUrineMl}mL＋500mL）
+                          1日の水分バランス
                         </span>
                         <span className="text-[11px] font-bold text-sky-900">
-                          総目安 {dailyWaterLimitMl} mL
+                          飲水目安 {dailyWaterLimitMl} mL（自尿{parsedUrineMl}＋500）
                         </span>
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-xs pt-1">
@@ -2702,29 +2700,17 @@ ${cards}
                             約 {dailyHistoryTotals.water_ml} mL
                           </span>
                         </div>
-                        <div
-                          className={`rounded-lg p-2 border ${
-                            remainingDrinkableWaterMl >= 0
-                              ? "bg-white/90 border-sky-100"
-                              : "bg-rose-50 border-rose-200"
-                          }`}
-                        >
+                        <div className="rounded-lg p-2 border bg-white/90 border-sky-100">
                           <span className="block text-[10px] text-stone-500">
-                            その他の時間に飲んでいい目安
+                            飲み物の目安（食事の水分とは別枠）
                           </span>
-                          <span
-                            className={`font-bold text-sm ${
-                              remainingDrinkableWaterMl >= 0 ? "text-sky-800" : "text-rose-700"
-                            }`}
-                          >
-                            {remainingDrinkableWaterMl >= 0
-                              ? `あと 約 ${remainingDrinkableWaterMl} mL`
-                              : `${Math.abs(remainingDrinkableWaterMl)} mL 超過`}
+                          <span className="font-bold text-sm text-sky-800">
+                            1日 約 {dailyWaterLimitMl} mL
                           </span>
                         </div>
                       </div>
                       <p className="text-[10px] text-sky-900/80">
-                        ※薬を飲む水・お茶・氷なども含めて調整し、透析間の体重増加もあわせて確認してください。
+                        ※食事の水分（1日約800〜1,000mLが目安）は飲水目安とは別枠です。薬を飲む水・お茶・氷は飲み物側に含め、透析間の体重増加（中1日3％・中2日5％以内）もあわせて確認してください。
                       </p>
                     </div>
                   )}
