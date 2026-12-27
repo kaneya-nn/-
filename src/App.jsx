@@ -1896,6 +1896,16 @@ ${cards}
 
       <main className="max-w-xl mx-auto px-4 pt-4 space-y-4">
         <InstallGuide />
+        <a
+          href="https://muse.ai/s/han-fang-yang-sheng-pezi-shi-zuo-az6xixgxpxqxcxm9xw/Wv__PreNnRMrFA-41YknlgWPF8icPPaySbFUIqKm5OQ"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-2xl px-4 py-3 shadow-sm"
+        >
+          <span className="text-base font-bold text-emerald-800">{month}月の養生を見る</span>
+          <span className="text-sm text-emerald-700">漢方養生ページへ →</span>
+        </a>
+
         {/* 家族プロフィール切り替え＆設定 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
           <div className="flex items-center justify-between gap-2">
