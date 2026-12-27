@@ -570,6 +570,102 @@ function evaluateNutrientRatio(value, target, mode = "limit") {
   return { percent, barWidth, statusLabel: "超過注意", barClass: "bg-rose-500", badgeClass: "bg-rose-100 text-rose-900" };
 }
 
+
+// ホーム画面への追加案内（知り合い配布用）
+function InstallGuide() {
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [visible, setVisible] = useState(false);
+  const [kind, setKind] = useState("android");
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+    if (standalone) return;
+    try {
+      const dismissedAt = Number(localStorage.getItem("install_guide_dismissed_at") || 0);
+      if (dismissedAt && Date.now() - dismissedAt < 30 * 24 * 60 * 60 * 1000) return;
+    } catch (e) {}
+    const ua = window.navigator.userAgent || "";
+    if (/Line\//i.test(ua)) {
+      setKind("line");
+      setVisible(true);
+      return;
+    }
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      setKind("ios");
+      setVisible(true);
+      return;
+    }
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+      setKind("android");
+      setVisible(true);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    const onInstalled = () => setVisible(false);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  if (!visible) return null;
+
+  const dismiss = () => {
+    try { localStorage.setItem("install_guide_dismissed_at", String(Date.now())); } catch (e) {}
+    setVisible(false);
+  };
+
+  const install = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    try { await deferredPrompt.userChoice; } catch (e) {}
+    setDeferredPrompt(null);
+    setVisible(false);
+  };
+
+  return (
+    <section className="bg-teal-50 rounded-2xl p-4 shadow-sm border border-teal-200 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-base font-bold text-teal-800">ホーム画面に追加できます</h2>
+        <button type="button" onClick={dismiss} aria-label="閉じる" className="text-teal-700 p-1">
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+      {kind === "android" && (
+        <>
+          <p className="text-sm text-stone-700 leading-relaxed">
+            下のボタンを押すと、スマホのホーム画面にアプリのアイコンを置けます。次からはアイコンを押すだけで開けます。
+          </p>
+          <button
+            type="button"
+            onClick={install}
+            className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold text-base py-3 rounded-xl"
+          >
+            ホーム画面に追加する
+          </button>
+        </>
+      )}
+      {kind === "ios" && (
+        <p className="text-sm text-stone-700 leading-relaxed">
+          iPhoneでは、画面下の<strong>共有ボタン</strong>（四角に上向き矢印）を押して、
+          <strong>「ホーム画面に追加」</strong>を選ぶと、アプリのアイコンを置けます。
+          次からはアイコンを押すだけで開けます。
+        </p>
+      )}
+      {kind === "line" && (
+        <p className="text-sm text-stone-700 leading-relaxed">
+          LINEの中で開いているため、このままではホーム画面に追加できません。
+          右上のメニューから<strong>「ブラウザで開く」</strong>を選んでから、もう一度このページを開いてください。
+        </p>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   // 1枚目：料理写真用
   const cameraInputRef = useRef(null);
@@ -1799,6 +1895,7 @@ ${cards}
       </header>
 
       <main className="max-w-xl mx-auto px-4 pt-4 space-y-4">
+        <InstallGuide />
         {/* 家族プロフィール切り替え＆設定 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
           <div className="flex items-center justify-between gap-2">
