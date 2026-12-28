@@ -22,11 +22,13 @@ import {
   ChefHat,
   FileText,
   AlertTriangle,
+  Star,
 } from "lucide-react";
 
 const STORAGE_KEY = "dietitian_family_app_v1";
 const HISTORY_STORAGE_KEY = "dietitian_meal_history_v1";
 const PROFILES_STORAGE_KEY = "dietitian_family_profiles_v1";
+const FAVORITES_STORAGE_KEY = "dietitian_favorites_v1";
 const MAX_HISTORY_ITEMS = 60;
 
 const DEFAULT_FAMILY_PROFILES = [
@@ -726,6 +728,10 @@ export default function App() {
   const [recipeDetailsMap, setRecipeDetailsMap] = useState({});
 
   const [mealHistory, setMealHistory] = useState([]);
+  const [favorites, setFavorites] = useState([]);
+  const [favoriteNotice, setFavoriteNotice] = useState("");
+  const [registerNotice, setRegisterNotice] = useState("");
+  const [isEditingFavorites, setIsEditingFavorites] = useState(false);
   const [selectedHistoryDate, setSelectedHistoryDate] = useState(() => getTodayDateKey());
   const [exportMonth, setExportMonth] = useState("all");
   const [expandedHistoryId, setExpandedHistoryId] = useState(null);
@@ -770,6 +776,15 @@ export default function App() {
       const savedHistory = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]");
       if (Array.isArray(savedHistory)) {
         setMealHistory(savedHistory);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    try {
+      const savedFavorites = JSON.parse(localStorage.getItem(FAVORITES_STORAGE_KEY) || "[]");
+      if (Array.isArray(savedFavorites)) {
+        setFavorites(savedFavorites.filter((f) => f && f.title && f.total_nutrition));
       }
     } catch {
       // ignore storage errors
@@ -897,6 +912,66 @@ export default function App() {
         // ignore storage errors
       }
     }
+  };
+
+  const persistFavorites = (nextList) => {
+    setFavorites(nextList);
+    try {
+      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // 解析結果を「よく食べるもの」に登録（同タイトルは上書き）
+  const handleRegisterFavorite = () => {
+    if (!result || result.status !== "success" || !result.total_nutrition) return;
+    const dishNames = (Array.isArray(result.dishes) ? result.dishes : [])
+      .map((d) => d.name)
+      .filter(Boolean);
+    const title = dishNames.length > 0 ? dishNames.join("・") : "食事記録";
+    const favorite = {
+      title,
+      memberName: memberName || "",
+      total_nutrition: result.total_nutrition,
+      dishes: Array.isArray(result.dishes) ? result.dishes : [],
+      registeredAt: new Date().toISOString(),
+    };
+    const next = [favorite, ...favorites.filter((f) => f.title !== title)];
+    persistFavorites(next);
+    setRegisterNotice(`「${title}」をよく食べるものに登録しました。次からは写真なしでワンタップ記録できます。`);
+  };
+
+  // よく食べるものを今日の履歴に1件記録（写真なし・既存の履歴形式）
+  const handleRecordFavorite = (favorite) => {
+    const now = new Date();
+    const todayKey = getTodayDateKey(now);
+    const newEntry = {
+      id: `${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: now.toISOString(),
+      dateKey: todayKey,
+      title: favorite.title,
+      memberName: memberName || "",
+      categoryBadge: `${memberName ? `${memberName}・` : ""}${nutritionGuideline.badge}`,
+      thumbnailUrl: null,
+      total_nutrition: favorite.total_nutrition,
+      dishes: Array.isArray(favorite.dishes) ? favorite.dishes : [],
+      overall_summary: "よく食べるものからワンタップ記録",
+      rawResult: {
+        status: "success",
+        dishes: Array.isArray(favorite.dishes) ? favorite.dishes : [],
+        total_nutrition: favorite.total_nutrition,
+        evaluation: { overall_summary: "よく食べるものからワンタップ記録" },
+      },
+    };
+    persistMealHistory([newEntry, ...mealHistory].slice(0, MAX_HISTORY_ITEMS));
+    setSelectedHistoryDate(todayKey);
+    setFavoriteNotice(`「${favorite.title}」を今日の記録に追加しました。`);
+  };
+
+  const handleDeleteFavorite = (title) => {
+    persistFavorites(favorites.filter((f) => f.title !== title));
+    setFavoriteNotice(`「${title}」をよく食べるものから削除しました。`);
   };
 
   const applyCorrectedDishes = (nextDishes) => {
@@ -1450,6 +1525,62 @@ export default function App() {
   // 飲水目安（自尿＋500mL）は食事の水分とは別枠。食事水分を差し引いた「あと飲める量」は表示しない
   const remainingDrinkableWaterMl = null;
 
+  // 今日の履歴合計（dailyHistoryTotals と同じ集計を今日分に適用）
+  const todayHistoryEntries = useMemo(
+    () => mealHistory.filter((item) => item.dateKey === getTodayDateKey()),
+    [mealHistory]
+  );
+
+  const todayHistoryTotals = useMemo(() => {
+    const sums = { energy_kcal: 0, salt_g: 0, potassium_mg: 0, phosphorus_mg: 0, water_ml: 0 };
+    todayHistoryEntries.forEach((entry) => {
+      const n = entry.total_nutrition || {};
+      sums.energy_kcal += Number(n.energy_kcal) || 0;
+      sums.salt_g += Number(n.salt_g) || 0;
+      sums.potassium_mg += Number(n.potassium_mg) || 0;
+      sums.phosphorus_mg += Number(n.phosphorus_mg) || 0;
+      sums.water_ml +=
+        n.water_ml !== undefined
+          ? Number(n.water_ml) || 0
+          : (entry.dishes || []).reduce((acc, d) => acc + estimateDishWaterMl(d), 0);
+    });
+    return {
+      energy_kcal: Math.round(sums.energy_kcal),
+      salt_g: Number(sums.salt_g.toFixed(1)),
+      potassium_mg: Math.round(sums.potassium_mg),
+      phosphorus_mg: Math.round(sums.phosphorus_mg),
+      water_ml: Math.round(sums.water_ml),
+    };
+  }, [todayHistoryEntries]);
+
+  // 1日の残り枠（既存の dailyTargets を再利用。区分で項目を選ぶ）
+  const remainingTodayItems = useMemo(() => {
+    const defs =
+      category === "透析患者"
+        ? [
+            { key: "salt", label: "食塩", value: todayHistoryTotals.salt_g, target: dailyTargets.salt_g, unit: "g", decimals: 1 },
+            { key: "water", label: "食事水分", value: todayHistoryTotals.water_ml, target: dailyTargets.water_ml, unit: "mL", decimals: 0 },
+            { key: "phosphorus", label: "リン", value: todayHistoryTotals.phosphorus_mg, target: dailyTargets.phosphorus_mg, unit: "mg", decimals: 0 },
+            { key: "potassium", label: "カリウム", value: todayHistoryTotals.potassium_mg, target: dailyTargets.potassium_mg, unit: "mg", decimals: 0 },
+          ]
+        : category === "保存期CKD"
+          ? [
+              { key: "salt", label: "食塩", value: todayHistoryTotals.salt_g, target: dailyTargets.salt_g, unit: "g", decimals: 1 },
+              { key: "phosphorus", label: "リン", value: todayHistoryTotals.phosphorus_mg, target: dailyTargets.phosphorus_mg, unit: "mg", decimals: 0 },
+              { key: "potassium", label: "カリウム", value: todayHistoryTotals.potassium_mg, target: dailyTargets.potassium_mg, unit: "mg", decimals: 0 },
+            ]
+          : [
+              { key: "salt", label: "食塩", value: todayHistoryTotals.salt_g, target: dailyTargets.salt_g, unit: "g", decimals: 1 },
+              { key: "energy", label: "エネルギー", value: todayHistoryTotals.energy_kcal, target: dailyTargets.energy_kcal, unit: "kcal", decimals: 0 },
+            ];
+    return defs
+      .filter((item) => item.target)
+      .map((item) => ({
+        ...item,
+        remaining: Number((item.target - item.value).toFixed(item.decimals)),
+      }));
+  }, [category, todayHistoryTotals, dailyTargets]);
+
   // 履歴のCSV書き出し（月別／全期間）と月ごと削除
   const historyMonths = useMemo(() => {
     const set = new Set(
@@ -1939,6 +2070,37 @@ ${cards}
             </select>
           </label>
 
+          {/* 1日の残り枠 */}
+          <div className="bg-teal-50/70 border border-teal-200/70 rounded-xl px-3 py-2.5">
+            {todayHistoryEntries.length === 0 ? (
+              <p className="text-sm text-stone-500">今日はまだ記録がありません</p>
+            ) : (
+              <p className="text-base leading-relaxed text-stone-800">
+                <span className="font-bold text-teal-900">今日あと：</span>
+                {remainingTodayItems.map((item, idx) => (
+                  <span key={item.key}>
+                    {idx > 0 && <span className="text-stone-400"> ／ </span>}
+                    {item.remaining >= 0 ? (
+                      <span>
+                        {item.label}{" "}
+                        <strong className="text-teal-800">
+                          {item.remaining.toFixed(item.decimals)}
+                          {item.unit}
+                        </strong>
+                        まで
+                      </span>
+                    ) : (
+                      <span className="font-bold text-rose-600">
+                        {item.label} {Math.abs(item.remaining).toFixed(item.decimals)}
+                        {item.unit}オーバー
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+
           {profileSavedNotice && (
             <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
               {profileSavedNotice}
@@ -2256,6 +2418,59 @@ ${cards}
                 />
               </div>
 
+              {/* よく食べるもの（ワンタップ記録） */}
+              {favorites.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-stone-700 flex items-center gap-1.5">
+                      <Star className="w-4 h-4 text-amber-500" />
+                      よく食べるもの（タップで今日に記録）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingFavorites((prev) => !prev)}
+                      className="text-xs font-bold text-stone-500 bg-stone-100 hover:bg-stone-200 border border-stone-200 px-2.5 py-1.5 rounded-lg"
+                    >
+                      {isEditingFavorites ? "整理を終わる" : "整理"}
+                    </button>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+                    {favorites.map((favorite) => (
+                      <span
+                        key={favorite.title}
+                        className="inline-flex items-center shrink-0 rounded-full border-2 border-amber-400 bg-amber-50 overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleRecordFavorite(favorite)}
+                          className="px-4 py-2.5 text-base font-bold text-stone-800 text-left"
+                        >
+                          {favorite.title}
+                          <span className="ml-1.5 text-xs font-normal text-stone-500">
+                            {favorite.total_nutrition?.energy_kcal ?? "—"}kcal
+                          </span>
+                        </button>
+                        {isEditingFavorites && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFavorite(favorite.title)}
+                            title={`${favorite.title}を削除`}
+                            className="px-3 py-2.5 text-rose-600 bg-rose-50 border-l border-amber-300"
+                          >
+                            <X className="w-5 h-5" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  {favoriteNotice && (
+                    <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                      {favoriteNotice}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Hidden file inputs */}
               <input
                 ref={cameraInputRef}
@@ -2510,6 +2725,22 @@ ${cards}
                     <p className="text-xs text-teal-950 bg-white/80 rounded-lg p-2.5 leading-relaxed border border-teal-100">
                       <span className="font-bold">個別栄養指標コメント：</span>
                       {calorieGuidanceComment}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleRegisterFavorite}
+                    className="w-full flex items-center justify-center gap-2 bg-white hover:bg-amber-50 text-amber-700 border-2 border-amber-400 font-bold py-3.5 rounded-xl text-base shadow-sm"
+                  >
+                    <Star className="w-5 h-5" />
+                    よく食べるものに登録
+                  </button>
+                  {registerNotice && (
+                    <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                      {registerNotice}
                     </p>
                   )}
                 </div>
