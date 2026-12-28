@@ -1921,32 +1921,23 @@ ${cards}
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {familyProfiles.map((profile) => {
-              const isSelected = profile.id === activeProfileId;
-              return (
-                <div
-                  key={profile.id}
-                  className={`inline-flex items-center rounded-xl border text-sm font-bold transition ${
-                    isSelected
-                      ? "bg-teal-600 text-white border-teal-600 shadow-sm"
-                      : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectProfile(profile)}
-                    className="px-4 py-2.5 text-left"
-                  >
-                    {profile.name}
-                    <span className={`ml-1 text-[10px] font-normal ${isSelected ? "text-teal-100" : "text-stone-400"}`}>
-                      ({profile.category === "保存期CKD" ? `CKD ${profile.ckdStage}` : profile.category})
-                    </span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <label className="block">
+            <span className="block text-xs text-stone-500 mb-1">対象者を切り替える（タップして選ぶ）</span>
+            <select
+              value={activeProfileId}
+              onChange={(e) => {
+                const profile = familyProfiles.find((item) => item.id === e.target.value);
+                if (profile) handleSelectProfile(profile);
+              }}
+              className="w-full rounded-xl border-2 border-teal-600 bg-white px-4 py-3 text-base font-bold text-stone-800 focus:outline-none"
+            >
+              {familyProfiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}（{profile.category === "保存期CKD" ? `CKD ${profile.ckdStage}` : profile.category}）
+                </option>
+              ))}
+            </select>
+          </label>
 
           {profileSavedNotice && (
             <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
