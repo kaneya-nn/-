@@ -669,10 +669,13 @@ function InstallGuide() {
 export default function App() {
   // 1枚目：料理写真用
   const albumInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
   // 2枚目：原材料・栄養成分ラベル写真用
   const labelAlbumInputRef = useRef(null);
+  const labelCameraInputRef = useRef(null);
   // 冷蔵庫の食材写真用
   const fridgeAlbumInputRef = useRef(null);
+  const fridgeCameraInputRef = useRef(null);
 
   const [activeMode, setActiveMode] = useState("meal");
 
@@ -2264,11 +2267,27 @@ ${cards}
 
               {/* Hidden file inputs */}
               <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={handleSelectDishPhoto}
+              />
+              <input
                 ref={albumInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
                 onChange={handleSelectDishPhoto}
+              />
+              <input
+                ref={labelCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={handleSelectLabelPhoto}
               />
               <input
                 ref={labelAlbumInputRef}
@@ -2297,14 +2316,24 @@ ${cards}
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => albumInputRef.current?.click()}
-                  className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
-                >
-                  <Camera className="w-5 h-5" />
-                  料理写真を選ぶ（撮影・アルバム）
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+                  >
+                    <Camera className="w-5 h-5" />
+                    料理写真を撮る
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => albumInputRef.current?.click()}
+                    className="flex items-center justify-center gap-2 bg-white hover:bg-stone-50 text-teal-700 border-2 border-teal-600 font-bold py-3.5 rounded-xl text-base shadow-sm"
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                    アルバム
+                  </button>
+                </div>
 
                 {imageData && (
                   <img
@@ -2337,14 +2366,24 @@ ${cards}
                   コンビニ弁当や加工品の裏面の「原材料名・栄養成分表示」を一緒に撮ると、吸収率の高い<strong>リン酸塩などの添加物（無機リン）</strong>や塩分もあわせて判定します。
                 </p>
 
-                <button
-                  type="button"
-                  onClick={() => labelAlbumInputRef.current?.click()}
-                  className="w-full flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
-                >
-                  <Camera className="w-5 h-5" />
-                  ラベル写真を選ぶ（撮影・アルバム）
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => labelCameraInputRef.current?.click()}
+                    className="flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+                  >
+                    <Camera className="w-5 h-5" />
+                    ラベルを撮る
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => labelAlbumInputRef.current?.click()}
+                    className="flex items-center justify-center gap-2 bg-white hover:bg-stone-50 text-amber-700 border-2 border-amber-600 font-bold py-3.5 rounded-xl text-base shadow-sm"
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                    アルバム
+                  </button>
+                </div>
 
                 {labelImageData && (
                   <img
@@ -3000,6 +3039,14 @@ ${cards}
             </div>
 
             <input
+              ref={fridgeCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handleFridgeFileChange}
+            />
+            <input
               ref={fridgeAlbumInputRef}
               type="file"
               accept="image/*"
@@ -3007,14 +3054,24 @@ ${cards}
               onChange={handleFridgeFileChange}
             />
 
-            <button
-              type="button"
-              onClick={() => fridgeAlbumInputRef.current?.click()}
-              className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
-            >
-              <Camera className="w-5 h-5" />
-              食材写真を選ぶ（撮影・アルバム）
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => fridgeCameraInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+              >
+                <Camera className="w-5 h-5" />
+                食材を撮る
+              </button>
+              <button
+                type="button"
+                onClick={() => fridgeAlbumInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 bg-white hover:bg-stone-50 text-teal-700 border-2 border-teal-600 font-bold py-3.5 rounded-xl text-base shadow-sm"
+              >
+                <ImageIcon className="w-5 h-5" />
+                アルバム
+              </button>
+            </div>
 
             {fridgeImageData && (
               <div className="space-y-2">
