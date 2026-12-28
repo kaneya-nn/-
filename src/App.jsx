@@ -2745,6 +2745,29 @@ ${cards}
                   )}
                 </div>
 
+                {(() => {
+                  const dishText = (result.dishes || []).map((d) => d.name).join(" ");
+                  const tags = [];
+                  if ((result.total_nutrition?.salt_g ?? 0) >= 2.5) tags.push("salty");
+                  if (/揚|フライ|天ぷら|唐揚|とんかつ|コロッケ/.test(dishText)) tags.push("fried");
+                  if (/甘|デザート|ケーキ|アイス|プリン|チョコ|菓子/.test(dishText)) tags.push("sweet");
+                  if (/刺身|生野菜|サラダ|冷奴|冷やし/.test(dishText)) tags.push("raw");
+                  if (/牛肉|豚肉|鶏肉|焼肉|ステーキ|ハンバーグ|生姜焼き/.test(dishText)) tags.push("meat");
+                  if (/ラーメン|うどん|そば|パスタ|丼|パン|チャーハン|カレー/.test(dishText)) tags.push("carb");
+                  const tagParam = (tags.length ? tags.slice(0, 3) : ["balanced"]).join(",");
+                  return (
+                    <a
+                      href={`https://muse.ai/s/han-fang-yang-sheng-pezi-shi-zuo-az6xixgxpxqxcxm9xw/Wv__PreNnRMrFA-41YknlgWPF8icPPaySbFUIqKm5OQ?from=meal&tags=${tagParam}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-2xl px-4 py-3.5 shadow-sm"
+                    >
+                      <span className="text-base font-bold text-emerald-800">この食事に合う養生を見る</span>
+                      <span className="text-sm text-emerald-700">漢方養生ページへ →</span>
+                    </a>
+                  );
+                })()}
+
                 {result.total_nutrition && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
