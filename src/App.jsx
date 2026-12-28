@@ -668,13 +668,10 @@ function InstallGuide() {
 
 export default function App() {
   // 1枚目：料理写真用
-  const cameraInputRef = useRef(null);
   const albumInputRef = useRef(null);
   // 2枚目：原材料・栄養成分ラベル写真用
-  const labelCameraInputRef = useRef(null);
   const labelAlbumInputRef = useRef(null);
   // 冷蔵庫の食材写真用
-  const fridgeCameraInputRef = useRef(null);
   const fridgeAlbumInputRef = useRef(null);
 
   const [activeMode, setActiveMode] = useState("meal");
@@ -683,6 +680,9 @@ export default function App() {
   const [activeProfileId, setActiveProfileId] = useState(DEFAULT_FAMILY_PROFILES[0].id);
   const [memberName, setMemberName] = useState(DEFAULT_FAMILY_PROFILES[0].name);
   const [isAddingMember, setIsAddingMember] = useState(false);
+  const [isDetailSettingsOpen, setIsDetailSettingsOpen] = useState(false);
+  const [showAllNutrients, setShowAllNutrients] = useState(false);
+  const [showAllDailyNutrients, setShowAllDailyNutrients] = useState(false);
   const [newMemberName, setNewMemberName] = useState("");
   const [profileSavedNotice, setProfileSavedNotice] = useState("");
 
@@ -1908,19 +1908,14 @@ ${cards}
 
         {/* 家族プロフィール切り替え＆設定 */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-stone-200/70 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-stone-700 flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-teal-600" />
-              家族メンバー切り替え・設定
-            </h2>
-            <button
-              type="button"
-              onClick={() => setIsAddingMember((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              家族を追加
-            </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 bg-teal-600 text-white text-base font-bold px-3.5 py-2 rounded-full">
+              <Users className="w-4 h-4" />
+              現在の対象者：{memberName || "家族メンバー"}
+            </span>
+            <span className="inline-flex items-center bg-teal-50 border border-teal-200 text-teal-800 text-sm font-bold px-3 py-1.5 rounded-full">
+              {category === "保存期CKD" ? `保存期CKD ${ckdStage}` : category}
+            </span>
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -1929,7 +1924,7 @@ ${cards}
               return (
                 <div
                   key={profile.id}
-                  className={`inline-flex items-center rounded-xl border text-xs font-bold transition ${
+                  className={`inline-flex items-center rounded-xl border text-sm font-bold transition ${
                     isSelected
                       ? "bg-teal-600 text-white border-teal-600 shadow-sm"
                       : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
@@ -1938,27 +1933,50 @@ ${cards}
                   <button
                     type="button"
                     onClick={() => handleSelectProfile(profile)}
-                    className="px-3 py-1.5 text-left"
+                    className="px-4 py-2.5 text-left"
                   >
                     {profile.name}
                     <span className={`ml-1 text-[10px] font-normal ${isSelected ? "text-teal-100" : "text-stone-400"}`}>
                       ({profile.category === "保存期CKD" ? `CKD ${profile.ckdStage}` : profile.category})
                     </span>
                   </button>
-                  {familyProfiles.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProfile(profile.id)}
-                      title={`${profile.name}を削除`}
-                      className={`pr-2 py-1.5 hover:opacity-75 ${isSelected ? "text-teal-100" : "text-stone-400"}`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
                 </div>
               );
             })}
           </div>
+
+          {profileSavedNotice && (
+            <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+              {profileSavedNotice}
+            </p>
+          )}
+
+          <button
+            type="button"
+            aria-expanded={isDetailSettingsOpen}
+            onClick={() => setIsDetailSettingsOpen((prev) => !prev)}
+            className="w-full flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 font-bold text-base py-3 rounded-xl"
+          >
+            {isDetailSettingsOpen ? "詳細設定を閉じる" : "詳細設定を開く"}
+            {isDetailSettingsOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+          </button>
+
+          {isDetailSettingsOpen && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-stone-700 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-teal-600" />
+                  家族メンバー切り替え・設定
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setIsAddingMember((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-sm font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-3 py-2 rounded-lg"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  家族を追加
+                </button>
+              </div>
 
           {isAddingMember && (
             <form
@@ -1981,6 +1999,17 @@ ${cards}
             </form>
           )}
 
+          {familyProfiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => handleDeleteProfile(activeProfileId)}
+              className="inline-flex items-center gap-1 text-sm font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-2 rounded-lg"
+            >
+              <Trash2 className="w-4 h-4" />
+              選択中のメンバー（{memberName}）を削除
+            </button>
+          )}
+
           <div className="flex items-center gap-2">
             <div className="flex-1">
               <label className="block text-[11px] text-stone-500 mb-0.5">選択中のメンバー名</label>
@@ -2001,12 +2030,6 @@ ${cards}
               設定を保存
             </button>
           </div>
-
-          {profileSavedNotice && (
-            <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
-              {profileSavedNotice}
-            </p>
-          )}
 
           <div className="grid grid-cols-3 gap-2">
             {["透析患者", "保存期CKD", "一般"].map((item) => (
@@ -2190,6 +2213,8 @@ ${cards}
               {nutritionGuideline.clinicalNote}
             </p>
           </div>
+            </div>
+          )}
         </section>
 
         {/* モード切り替えタブ */}
@@ -2239,27 +2264,11 @@ ${cards}
 
               {/* Hidden file inputs */}
               <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={handleSelectDishPhoto}
-              />
-              <input
                 ref={albumInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
                 onChange={handleSelectDishPhoto}
-              />
-              <input
-                ref={labelCameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={handleSelectLabelPhoto}
               />
               <input
                 ref={labelAlbumInputRef}
@@ -2288,24 +2297,14 @@ ${cards}
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    料理をカメラで撮る
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => albumInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 font-bold py-2.5 rounded-xl text-xs"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    アルバムから選ぶ
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => albumInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+                >
+                  <Camera className="w-5 h-5" />
+                  料理写真を選ぶ（撮影・アルバム）
+                </button>
 
                 {imageData && (
                   <img
@@ -2338,24 +2337,14 @@ ${cards}
                   コンビニ弁当や加工品の裏面の「原材料名・栄養成分表示」を一緒に撮ると、吸収率の高い<strong>リン酸塩などの添加物（無機リン）</strong>や塩分もあわせて判定します。
                 </p>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => labelCameraInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    ラベルをカメラで撮る
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => labelAlbumInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-amber-50 text-amber-950 border border-amber-300 font-bold py-2.5 rounded-xl text-xs"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    アルバムから選ぶ
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => labelAlbumInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+                >
+                  <Camera className="w-5 h-5" />
+                  ラベル写真を選ぶ（撮影・アルバム）
+                </button>
 
                 {labelImageData && (
                   <img
@@ -2502,7 +2491,7 @@ ${cards}
                       <span className="text-[10px] text-stone-500">※1日目安の1/3基準と比較</span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {nutrientGaugeItems.map((item) => (
+                      {(showAllNutrients ? nutrientGaugeItems : nutrientGaugeItems.filter((item) => ["energy", "protein", "salt", "phosphorus", "water"].includes(item.key))).map((item) => (
                         <div
                           key={item.key}
                           className="bg-stone-50 border border-stone-200/70 rounded-xl p-2.5 space-y-1.5"
@@ -2533,6 +2522,17 @@ ${cards}
                   </div>
                 )}
 
+                <button
+                  type="button"
+                  aria-expanded={showAllNutrients}
+                  onClick={() => setShowAllNutrients((prev) => !prev)}
+                  className="w-full flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 font-bold text-base py-3 rounded-xl"
+                >
+                  {showAllNutrients ? "主要な指標だけ表示" : "すべて表示（鉄・亜鉛・カリウム・料理ごとの詳細）"}
+                  {showAllNutrients ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                </button>
+
+                {showAllNutrients && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold text-stone-700">料理・食材ごとの目安</h3>
@@ -2675,6 +2675,8 @@ ${cards}
                     </div>
                   )}
                 </div>
+
+                )}
 
                 {Array.isArray(result.evaluation?.good_points) && result.evaluation.good_points.length > 0 && (
                   <div className="space-y-1">
@@ -2833,7 +2835,7 @@ ${cards}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {dailyGaugeItems.map((item) => (
+                      {(showAllDailyNutrients ? dailyGaugeItems : dailyGaugeItems.filter((item) => ["energy", "protein", "salt", "phosphorus", "water"].includes(item.key))).map((item) => (
                         <div key={item.key} className="bg-white/90 rounded-lg px-2.5 py-1.5 border border-emerald-100 space-y-1">
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="font-bold text-stone-700">{item.label}</span>
@@ -2852,6 +2854,16 @@ ${cards}
                       ))}
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    aria-expanded={showAllDailyNutrients}
+                    onClick={() => setShowAllDailyNutrients((prev) => !prev)}
+                    className="w-full flex items-center justify-center gap-2 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-base py-3 rounded-xl"
+                  >
+                    {showAllDailyNutrients ? "主要な指標だけ表示" : "すべて表示（鉄・亜鉛・カリウム）"}
+                    {showAllDailyNutrients ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                  </button>
 
                   <div className="space-y-2">
                     {filteredDayHistory.map((entry) => {
@@ -2988,14 +3000,6 @@ ${cards}
             </div>
 
             <input
-              ref={fridgeCameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              onChange={handleFridgeFileChange}
-            />
-            <input
               ref={fridgeAlbumInputRef}
               type="file"
               accept="image/*"
@@ -3003,24 +3007,14 @@ ${cards}
               onChange={handleFridgeFileChange}
             />
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => fridgeCameraInputRef.current?.click()}
-                className="flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm shadow-sm"
-              >
-                <Camera className="w-4 h-4" />
-                食材をカメラで撮る
-              </button>
-              <button
-                type="button"
-                onClick={() => fridgeAlbumInputRef.current?.click()}
-                className="flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold py-3 rounded-xl text-sm"
-              >
-                <ImageIcon className="w-4 h-4" />
-                アルバムから選ぶ
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => fridgeAlbumInputRef.current?.click()}
+              className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl text-base shadow-sm"
+            >
+              <Camera className="w-5 h-5" />
+              食材写真を選ぶ（撮影・アルバム）
+            </button>
 
             {fridgeImageData && (
               <div className="space-y-2">
